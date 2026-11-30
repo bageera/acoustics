@@ -18,8 +18,9 @@ mkdir -p target/g25_cells
 # build once, then drive the test binary directly — no cargo in the timed path
 cargo test --release --locked g25_isolated_profile_cell --no-run \
   2>&1 | tee target/g25_build.log >/dev/null
-BIN=$(grep -oE 'target/release/deps/acoustics-[0-9a-f]+' target/g25_build.log | tail -1)
-[ -n "$BIN" ] || { echo "G25: test binary not found (see target/g25_build.log)"; exit 1; }
+BIN=$(grep 'unittests src/lib.rs' target/g25_build.log \
+  | grep -oE 'target/release/deps/acoustics-[0-9a-f]+' | tail -1)
+[ -n "$BIN" ] || { echo "G25: lib test binary not found (see target/g25_build.log)"; exit 1; }
 
 {
   echo "# machine: $(sysctl -n machdep.cpu.brand_string) / macOS $(sw_vers -productVersion) / $(uname -m) / $(sysctl -n hw.memsize) bytes RAM"
@@ -28,12 +29,17 @@ BIN=$(grep -oE 'target/release/deps/acoustics-[0-9a-f]+' target/g25_build.log | 
 cat target/g25_machine.txt
 
 CSV=target/g25_rss.csv
-echo "class,profile,n_samples,mono,out_bytes,encode_ms,total_ms,encode_allocs,max_rss_bytes,wall_s,pcm_sha256" > "$CSV"
+# resumable: rows survive a failed run; re-run continues where it stopped
+[ -f "$CSV" ] || echo "class,profile,n_samples,mono,out_bytes,encode_ms,total_ms,encode_allocs,max_rss_bytes,wall_s,pcm_sha256" > "$CSV"
 
 kv() { printf '%s\n' "$2" | tr ' ' '\n' | grep "^$1=" | cut -d= -f2-; }
 
 for class in piano birds river speech1 speech2 speech3; do
   for profile in fast balanced maximum; do
+    if grep -q "^$class,$profile," "$CSV"; then
+      echo "--- G25 cell $class:$profile already measured, skipping"
+      continue
+    fi
     log="target/g25_cells/${class}_${profile}.log"
     echo "=== G25 cell $class:$profile ==="
     start=$(date +%s)
