@@ -160,4 +160,89 @@ mod tests {
             }
         }
     }
+
+    /// G25-A: the isolated per-profile resource cell — the 0.12.0 resource
+    /// statement's flagged follow-up. ONE (class, profile) cell per PROCESS
+    /// (env-selected via G25_CELL=<class>:<profile>) so
+    /// scripts/g25_rss_sweep.sh can drive every cell as a fresh test-binary
+    /// invocation under /usr/bin/time -l: the G21-M isolated-probe protocol
+    /// applied to the three released profiles (Fast/Balanced/Maximum). The
+    /// G25R receipt line is the driver's parse target; allocation counts
+    /// come from the test-registered M3 counting allocator and cover the
+    /// encode selection only (the WAV parse happens before the reset).
+    #[test]
+    #[ignore] // corpus-gated + env-gated: G25_CELL=piano:maximum bash scripts/g25_rss_sweep.sh
+    fn g25_isolated_profile_cell() {
+        let Ok(cell) = std::env::var("G25_CELL") else {
+            panic!("G25_CELL=<class>:<profile> required (driver: scripts/g25_rss_sweep.sh)");
+        };
+        let Some((class, pname)) = cell.split_once(':') else {
+            panic!("G25_CELL must be class:profile, got {cell:?}");
+        };
+        let profile = match pname {
+            "fast" => crate::V8Profile::Fast,
+            "balanced" => crate::V8Profile::Balanced,
+            "maximum" => crate::V8Profile::Maximum,
+            other => panic!("unknown G25 profile {other:?}"),
+        };
+        let Some(&(name, path, v7_ref, research_ref)) =
+            REFERENCES.iter().find(|&&(n, ..)| n == class)
+        else {
+            panic!("unknown G25 class {class:?}");
+        };
+        let data = std::fs::read(path).expect("corpus (run the fetch scripts)");
+        let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+        drop(data);
+        // the measured domain per the research references: piano/birds/
+        // river are STEREO pairs; the speech classes were measured on the
+        // ch0 stream ALONE (mono)
+        let mono = streams.len() == 1 || name.starts_with("speech");
+        crate::alloc_meter::reset();
+        let t0 = std::time::Instant::now();
+        let frame = if mono {
+            crate::encode_v8_select_mono(rate, &streams[0], profile)
+                .unwrap_or_else(|e| panic!("{name} {pname} encode: {e}"))
+        } else {
+            crate::encode_v8_select(rate, &streams[0], &streams[1], profile)
+                .unwrap_or_else(|e| panic!("{name} {pname} encode: {e}"))
+        };
+        let encode_ms = t0.elapsed().as_millis();
+        let encode_allocs = crate::alloc_meter::get();
+        // the standing reconciliation invariants, unchanged: exact decode,
+        // rate preserved, serialized size within the count-varint margin
+        let (drate, channels) =
+            crate::decode_v8(&frame).unwrap_or_else(|e| panic!("{name} {pname} decode: {e}"));
+        let total_ms = t0.elapsed().as_millis();
+        assert_eq!(drate, rate, "{name} rate");
+        if mono {
+            assert_eq!(channels.len(), 1, "{name} mono channels");
+            assert_eq!(channels[0], streams[0], "{name} exact");
+        } else {
+            assert_eq!(channels.len(), 2, "{name} channels");
+            assert_eq!(channels[0], streams[0], "{name} exact L");
+            assert_eq!(channels[1], streams[1], "{name} exact R");
+        }
+        let delta = frame.len() as i64 - research_ref;
+        assert!(
+            delta <= 12,
+            "{name} {pname}: unexplained reconciliation drift {delta:+} B"
+        );
+        let mut pcm = Vec::with_capacity(channels.iter().map(|c| 2 * c.len()).sum());
+        for ch in channels {
+            for s in ch {
+                pcm.extend_from_slice(&s.to_le_bytes());
+            }
+        }
+        eprintln!(
+            "G25R {name} {pname} mono={mono} n={} out_bytes={} encode_ms={} total_ms={} \
+             encode_allocs={} pcm_sha={} delta_bytes={delta} \
+             research_ref={research_ref} v7_ref={v7_ref}",
+            streams[0].len(),
+            frame.len(),
+            encode_ms,
+            total_ms,
+            encode_allocs,
+            crate::golden::sha256_hex(&pcm),
+        );
+    }
 }

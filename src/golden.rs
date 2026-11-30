@@ -16,7 +16,7 @@
 // the hash implementation lives in src/sha256.rs (shared with the aux binding)
 use crate::sha256::sha256;
 
-fn sha256_hex(data: &[u8]) -> String {
+pub(crate) fn sha256_hex(data: &[u8]) -> String {
     sha256(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
