@@ -108,7 +108,7 @@ impl AuxHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::render::phase_at;
+    use super::render::{eval_q14, phase_at};
     use super::*;
 
     /// N23: the fail-closed container roundtrip on the spec's canonical
@@ -214,6 +214,134 @@ mod tests {
         assert!(
             (nominal - peak).abs() <= tol,
             "peak {peak} vs nominal {nominal} tol {tol}"
+        );
+    }
+
+    /// The S1 demodulator: recover the render's envelope from the PCM alone
+    /// (no render internals) at samples where the carrier is loud enough
+    /// that the >> 29 truncated bits bound the error: |v| >= 12288 (3Q/4)
+    /// keeps the division error within a few units of the 32768 scale.
+    fn aux_env_estimate(d: &StreamDescriptor, rate: u32, i: u64) -> Option<i64> {
+        let v = eval_q14(phase_at(d.carrier_phase_q16, d.carrier_mhz, rate, i));
+        if v.abs() < 12288 {
+            return None;
+        }
+        let out = stream_sample(d, rate, i, None);
+        let num = (d.amplitude_q15 as i64) * v.unsigned_abs() as i64;
+        Some((((out.unsigned_abs() as i64) << 29) + num / 2) / num)
+    }
+
+    /// S1 slow-wave fidelity battery — the sleep-overlay proposal's open-loop
+    /// slow modulation (S1) at the three starting frequencies (0.75, 0.8 and
+    /// 1.0 Hz) against the S0 unmodulated control. The frozen .acaux grammar
+    /// already spans the slow-wave band (mod 0.1..=12 Hz, spec §3 — 750 mHz
+    /// is in-envelope), so this measures the RENDER, not the wire: per
+    /// envelope period the demodulated-PCM peak is asserted against the
+    /// descriptor's period, depth and phase. S2/S3 (EEG closed-loop) are
+    /// outside the codec's scope by design.
+    #[test]
+    fn aux_s1_slowwave_fidelity() {
+        const RATE: u32 = 48_000;
+        const CARRIER_MHZ: u32 = 4_000_000; // 4 kHz audible carrier
+        const AMP: i64 = 16384; // 0.5 FS: peak = AMP×(1+depth), never clamps
+        let cases: [(u32, u16); 3] = [(750, 22938), (800, 32768), (1000, 16384)];
+        eprintln!("S1 slow-wave fidelity (rate {RATE}, carrier 4 kHz, amp {AMP}/32768):");
+        eprintln!("  mod_mHz  period_smps  meas_period  freq_err_Hz  depth_nom  depth_meas  phase_err_smps");
+        for (mod_mhz, depth_q16) in cases {
+            let d = StreamDescriptor {
+                model: 1,
+                flags: 1,
+                carrier_mhz: CARRIER_MHZ,
+                carrier_phase_q16: 0,
+                amplitude_q15: AMP as u16,
+                mod_mhz,
+                mod_depth_q16: depth_q16,
+                mod_phase_q16: 0,
+                start_sample: 0,
+                duration_samples: 0,
+                routing: 1,
+                coupling_ref: 0,
+            };
+            let period = (RATE as u64) * 1000 / mod_mhz as u64;
+            let mut mids = [0u64; 5];
+            let (mut gmax, mut gmin) = (i64::MIN, i64::MAX);
+            for (p, mid) in mids.iter_mut().enumerate() {
+                let (mut best_i, mut best_v) = (0u64, i64::MIN);
+                for i in (p as u64 * period)..((p as u64 + 1) * period) {
+                    if let Some(e) = aux_env_estimate(&d, RATE, i) {
+                        gmax = gmax.max(e);
+                        gmin = gmin.min(e);
+                        if e > best_v {
+                            best_v = e;
+                            best_i = i;
+                        }
+                    }
+                }
+                assert!(
+                    best_v > i64::MIN,
+                    "S1 {mod_mhz} mHz: no demodulable carrier peak in period {p}"
+                );
+                *mid = best_i;
+            }
+            let depth_nom = depth_q16 as f64 / 65536.0;
+            let depth_meas = (gmax - gmin) as f64 / 65536.0;
+            let period_meas = (mids[4] - mids[0]) as f64 / 4.0;
+            let freq_err =
+                (period_meas - period as f64).abs() / period as f64 * (mod_mhz as f64 / 1000.0);
+            let ph = (mids[0] as i64 - period as i64 / 4).rem_euclid(period as i64) as f64;
+            let phase_err = ph.min(period as f64 - ph);
+            eprintln!(
+                "  {mod_mhz:>7}  {period:>11}  {period_meas:>11.1}  {freq_err:>10.5}  \
+                 {depth_nom:>9.3}  {depth_meas:>10.5}  {phase_err:>14.1}"
+            );
+            assert!(
+                (period_meas - period as f64).abs() <= 384.0,
+                "S1 {mod_mhz} mHz: envelope period {period_meas} vs nominal {period} \
+                 (resolution is carrier-gated; this fails only on a real frequency error)"
+            );
+            assert!(
+                phase_err <= 256.0,
+                "S1 {mod_mhz} mHz: first envelope peak {ph} from the predicted phase \
+                 (mod_phase 0 renders its peak at period/4)"
+            );
+            assert!(
+                (depth_meas - depth_nom).abs() <= 0.005,
+                "S1 {mod_mhz} mHz: recovered depth {depth_meas} vs descriptor {depth_nom}"
+            );
+        }
+        // S0 — the unmodulated control: model 0 carries a CONSTANT envelope;
+        // no slow modulation may leak through.
+        let s0 = StreamDescriptor {
+            model: 0,
+            flags: 1,
+            carrier_mhz: CARRIER_MHZ,
+            carrier_phase_q16: 0,
+            amplitude_q15: AMP as u16,
+            mod_mhz: 0,
+            mod_depth_q16: 0,
+            mod_phase_q16: 0,
+            start_sample: 0,
+            duration_samples: 0,
+            routing: 1,
+            coupling_ref: 0,
+        };
+        let (mut smax, mut smin) = (i64::MIN, i64::MAX);
+        for i in 0..RATE as u64 {
+            if let Some(e) = aux_env_estimate(&s0, RATE, i) {
+                smax = smax.max(e);
+                smin = smin.min(e);
+            }
+        }
+        eprintln!(
+            "  S0 control (model 0): envelope span {} (depth recovered {:.5}, nominal 0.00000)",
+            smax - smin,
+            (smax - smin) as f64 / 65536.0
+        );
+        assert!(
+            smax - smin <= 8,
+            "S0 control: envelope span {} over one second — \
+             modulation leaked into the unmodulated stream",
+            smax - smin
         );
     }
 

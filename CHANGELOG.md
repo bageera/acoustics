@@ -71,6 +71,20 @@ Format based on Keep a Changelog; versioning is SemVer.
   matrix (15 supported / 1 degraded / 0 failed; real AAC-LC and MP3
   transcodes) and the security/performance qualifications in
   `docs/neuro-overlay-*.md`; record: `docs/neuro-overlay-research.md`.
+- **S1 slow-wave fidelity battery** (`aux_s1_slowwave_fidelity`): the
+  sleep-overlay proposal's open-loop slow modulation measured inside the
+  frozen grammar — the proposed S1 stimulus (0.75/0.8/1.0 Hz amplitude
+  modulation of an audible carrier) is already in-envelope of the mod
+  bound (0.1..=12 Hz, spec §3), so no wire change: the envelope is
+  recovered from the rendered PCM alone (carrier-gated demodulation, no
+  render internals) and asserted against the descriptor. Measured at
+  48 kHz, 4 kHz carrier, amp 16384: period error ≤ 1 sample over a
+  4-period baseline (0.75 Hz ⇒ 0.00001 Hz), depth error ≤ 7e-5
+  (0.35/0.5/0.25 recovered as 0.35007/0.50003/0.25006), phase error
+  ≤ 124 samples (sub-0.3% of the slow period); the S0 control (model 0)
+  recovers depth 0.00000 with envelope span 0 (no modulation leakage).
+  S2/S3 (EEG closed-loop stimulation) are outside the codec's scope by
+  design — the grammar cannot express them in this freeze.
 
 ### Research foundation (measured on wire v7 during this cycle; integrated by the sections above)
 
