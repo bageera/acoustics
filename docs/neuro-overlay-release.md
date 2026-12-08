@@ -2,9 +2,12 @@
 
 **Qualified revision:** `c03b1fc` on `origin/v8.1-neuro`
 **Verdict:** RELEASE-CANDIDATE-PASS-WITH-LIMITATIONS
-**State:** implementation FROZEN; merge, tag and publication HELD (separate
-authorizations). The G23 compression research is not reopened; primary wire
-semantics unchanged; no new modulation families at this checkpoint.
+**State:** PUBLISHED — released as **manifold-acoustics 0.13.0** on 2026-12-08
+(crates.io; annotated tag `v0.13.0` on the packaging commit `3ade8bb`; GH
+release with the `.crate` asset; publication evidence in the 0.13.0
+CHANGELOG section and `neuro-overlay-results.json` → `publication`). The G23
+compression research is not reopened; primary wire semantics unchanged; no
+new modulation families at this checkpoint.
 
 ## 1. The commit chain (ten commits, all pushed)
 
