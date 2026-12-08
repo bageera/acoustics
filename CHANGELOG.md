@@ -54,8 +54,16 @@ Format based on Keep a Changelog; versioning is SemVer.
   upper-bounds single-recording encodes; isolated per-profile RSS probes
   are the flagged follow-up for tighter per-profile numbers.
 
-## [Unreleased]
-### Neuro auxiliary streams (the v8.1 research phase; feature branch `v8.1-neuro`, not merged)
+## [0.13.0] — 2026-12-08
+
+### Integrated (the ACAUX auxiliary-stream release)
+
+- **Qualification lineage**: implementation frozen at `c03b1fc` (N24-closure),
+  consolidated release record `docs/neuro-overlay-release.md` (release record
+  `12308ce`), merged to main through PR #1; wire v8 semantics untouched —
+  "v8.1" names the RESEARCH PHASE, never a wire version or a crate version
+  (the crate records the subsystem as 0.13.0 per the version policy in
+  `docs/neuro-overlay-compatibility.md`).
 
 - **ACAUX — the mathematical auxiliary-stream sidecar**: a fail-closed
   60/98-byte `.acaux` grammar (fixed 38 B stream descriptors, an 8-byte
@@ -85,6 +93,19 @@ Format based on Keep a Changelog; versioning is SemVer.
   recovers depth 0.00000 with envelope span 0 (no modulation leakage).
   S2/S3 (EEG closed-loop stimulation) are outside the codec's scope by
   design — the grammar cannot express them in this freeze.
+- **Isolated per-profile resource guidance (G25-A, measured 2026-11-30)** —
+  the 0.12.0 flagged follow-up: one (class, profile) cell per process, driven
+  fresh under `/usr/bin/time` by `scripts/g25_rss_sweep.sh` (18/18 cells,
+  each with the exact v8 bytes against the frozen reconciliation references,
+  byte-exact-decode proof, PCM SHA-256, and allocation counts). Isolated
+  single-recording encodes peak at **3.60 GB** (river, Maximum); Fast
+  ≤ 1.79 GB, Balanced ≤ 1.94 GB; all speech classes ≤ 49 MB. The 0.12.0
+  statement's 5.62 GB qualification peak is the all-classes harness total
+  (amortized allocator cache), not a single-recording ceiling. Profile size
+  semantics recorded with the sweep: the ≤12 B reconciliation margin is the
+  frozen-table invariant for Balanced/Maximum only — Fast is a search-budget
+  profile with no size guarantee (its delta is recorded, not rejected:
+  birds Fast 35,890,423 B, +136,029 B over the shipped v8 frame).
 
 ### Research foundation (measured on wire v7 during this cycle; integrated by the sections above)
 
