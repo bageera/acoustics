@@ -65,5 +65,25 @@ fetch) re-verifies rather than re-authors.
 
 - 2026-12-10: charter opened. Rows 1-4's instruments exist and are
   receipted (G24 + release gate); rows 5's instrument is the G24-E codec
-  battery pointed at the real HTTP stream. Blocker: Beets + Navidrome
-  instance (hosting decision), docker daemon on the chosen host.
+  battery pointed at the real HTTP stream.
+- 2026-12-10: **stack stood up on this host (Jon's decision: fastest
+  loop)** — Navidrome `deluan/navidrome:latest` container :4533 (admin
+  `jon`, per the seeded-password convention, first-user createAdmin),
+  library `~/navidrome/g26-music` (two hash-locked G24 corpus WAVs, the
+  real-library stand-in with real embedded tags), beets 2.15.0 (homebrew)
+  managing the same directory (`beet import -A` receipts: 2 items, jazz
+  tags accepted, piano ASIS-fallback recorded).
+- Row-5 first receipts — what Navidrome actually serves
+  (`/rest/stream`, client `acoustics-g26`): **format=raw returns the
+  library WAV BYTE-IDENTICAL** (2,822,444 B == source sha-for-byte);
+  `format=opus` returns an OggS transcode (318,759 B) and `format=mp3`
+  an ID3/MP3 transcode (385,611 B) — real Navidrome ffmpeg transformations
+  for the demodulators to quantify. No simulated path needed.
+- **Row-1 blocker (engineering)**: the CLI/library WAV reader is
+  mono-only (`src/lib.rs:283-284`, `channels != 1` → Err) while real
+  libraries are stereo and the wire v8 is stereo-native
+  (`write_wav_stereo`, stereo fixtures, §8.29 precedent). Extending the
+  reader to stereo 16-bit PCM is the contained enabler for rows 1-2 on
+  real music (CLI engineering, not a grammar change; version/publish
+  per the standing flow). Rows 3-5 demodulation measurements proceed on
+  the already-recorded receipts until the loop is closed.
