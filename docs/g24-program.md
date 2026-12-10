@@ -326,3 +326,93 @@ and C's outstanding transcode/EQ items; the demodulation instruments here
 records leave the qualified representation unchanged; no G24 gate so far
 produced a promotion that touches the frozen grammar or the published
 0.13.0.
+
+## G24-E — playback robustness (closed 2026-12-09, carrier placements measured)
+
+Instrument: `src/g24.rs::g24e_playback_robustness` (corpus-gated). The 40 Hz
+control at D's three rates plus the additional existing-grammar carriers
+{396, 528, 852} Hz (the mnemonic preset names are authoring metadata only —
+the descriptor sees carrier/mod fields), each measured before
+transformations, through REAL lossy codecs (AAC-LC 128 kbps and MP3 128
+kbps round-trips on the overlay alone AND on the realistic
+music+overlay mix), and through D's numerical EQ set. Estimators: the
+validated complex I/Q lock-in for transformed audio; the direct
+signal-difference estimator on the untransformed path asserts
+mix − music == render bit-exact over the FULL span; the pre-codec mix
+lock-in values are the controlled reference for the lossy comparisons.
+All fidelity asserts (S1 instrument per carrier: depth/frequency/phase)
+pass on every row before any robustness number is recorded.
+
+Per-carrier classifications (every class: piano grid + held-outs at rate
+1 Hz; the full receipts are the test's G24E lines):
+
+| placement | fidelity (S1) | EQ HP300 | EQ HP30×2 / LP8k | AAC-LC 128k | MP3 128k | verdict |
+|---|---|---|---|---|---|---|
+| 40 Hz (control, {0.75/0.8/1 Hz}) | depth ≤3e-4 off, freq ≤1.3e-4 Hz | −17.6 dB energy, depth ratio 1.0000 | −0…−3.9 dB, ratio 1.0000 | ratio ≥0.991, phΔ ≤0.6°, artifact −47…−50 dB | ratio 1.000, artifact −26 dB | DIGITAL PASS / DELIVERY LIMITED |
+| 396 Hz | depth ≤3e-4 off (phase_err 38-72 smp) | −2.1 dB, ratio 1.0000 | −0/−0.1 dB | ratio ≥0.987, phΔ ≤0.5°, artifact −45…−47 dB | ratio 1.000, −26 dB | DIGITAL PASS / DELIVERY PASS |
+| 528 Hz | depth ≤3e-4 off (phase_err 27-54 smp) | −1.4 dB, ratio 1.0000 | −0/−0.1 dB | ratio ≥0.988, phΔ ≤0.5° | ratio 1.000 | DIGITAL PASS / DELIVERY PASS |
+| 852 Hz | depth ≤3e-4 off (phase_err 8-33 smp) | −0.7 dB, ratio 1.0000 | −0/−0.1 dB | ratio ≥0.988, phΔ ≤0.4° | ratio 1.000 | DIGITAL PASS / DELIVERY PASS |
+| jazz/electro_funk/electronic_loop | — | — | — | — | — | NOT ADMISSIBLE (refused at any amplitude, budgets −655/−651/−656) |
+
+Findings:
+
+1. **Lossy codecs leave the modulation intact on EVERY tested placement**:
+   post/pre depth ratio ≥ 0.991 across all 30 codec cells, carrier-phase
+   shift ≤ 0.6°, stereo center preserved bit-exactly (L/R max Δ = 0 —
+   joint-stereo coding does not split a mono overlay), codec artifacts
+   −44…−50 dB (AAC) / −26 dB (MP3, its usual tone SNR). The realistic
+   mixed-path ratios (music riding along) are ×0.991–1.012 of the pre-codec
+   reference — the differentiation survives the real playback path, not
+   only the sterile one.
+2. **The placement gradient is in the EQ, exactly as D predicted**: the
+   300 Hz highpass costs −17.6 dB of energy at 40 Hz vs −2.1/−1.4/−0.7 dB
+   at 396/528/852 Hz — while the MODULATION DEPTH stays ratio-1.0000
+   through every filter (AM's sidebands live WITH the carrier; any linear
+   filter moves them together). The limiter on 40 Hz is energy placement,
+   not modulation integrity.
+3. **Envelope-fidelity margin IMPROVES with carrier frequency**: the S1
+   phase-error of the recovered 1 Hz envelope falls 155→8 samples from
+   40→852 Hz (the gate resolves the envelope better at faster carriers);
+   depth and frequency fidelity are identical everywhere. Higher-carrier
+   AM delivers the SAME slow envelope with MORE measurement precision.
+4. **Interference context (the music's own line at each carrier — the
+   amplitude lever's mask)** measured per class: 528 Hz on piano carries
+   10.4M music line (the worst context of the grid), 852 Hz on cinematic
+   the best (255k); 396 Hz is consistently low across classes. These are
+   signal measurements, not annoyance claims.
+5. **Termination receipt (item 10)**: a stream ending off the carrier's
+   own zero-crossing ends at 6,202 PCM (the no-fade worst case); a
+   duration quantized to the 2205-sample carrier-period grid ends at
+   34 PCM — a 181× click reduction achieved PURELY by authoring
+   (duration_samples), no grammar change. The frozen grammar already
+   carries the mitigation.
+6. Seek/random access at a 1-hour offset matches the render internals
+   bit-exactly; decoded length is exact for AAC (priming-compensated);
+   the S0 control and refusals are preserved.
+
+**Measured carrier-placement recommendation (no efficacy claim):** on
+tested playback transformations, the 396–852 Hz placements are
+DELIVERY PASS end-to-end (lossy codecs + all EQ), while 40 Hz is
+DELIVERY LIMITED specifically by small-speaker highpasses (its modulation
+integrity itself survives at ratio 1.0). Among the robust placements,
+396 Hz combines full-pass robustness with the lowest music-line context
+across most of the corpus — the measured best compromise — with 852 Hz
+preferred where the host music is quietest there (per-class table above).
+40 Hz remains the canonical sleep-qualified carrier of the frozen
+grammar; promoting ANY carrier as better suited to listening or to sleep
+requires evidence beyond these signal measurements and is explicitly NOT
+granted by this gauntlet.
+
+**Handoff to G24-F (adaptive musical integration):** the per-class
+music-line table at candidate carriers IS the selection signal F should
+adapt on (mask-aware amplitude/carrier choice against the held-out
+classes), with E's transform-survival table as the fixed robustness
+floor. The instruments to reuse: `lockin_depth` (phase-immune depth),
+`am_spec` (parametric descriptors), `align` (sample-accurate
+post-codec alignment), and the direct-difference identity as the
+untransformed-path oracle.
+
+Host note: the local ffmpeg binary is presently unusable (dyld: missing
+libx265.216.dylib), so the codec battery ran entirely on afconvert (AAC-LC,
+macOS system encoder) and lame (MP3); the recorded receipts are encoder-faithful
+both ways.

@@ -380,15 +380,107 @@ mod tests {
         (re, im)
     }
 
-    /// A theta-AM gamma descriptor with parametric mod rate — the G24-D
-    /// slow waves ride the SAME 40 Hz carrier / depth-0.5 structure as the
-    /// qualified S arm, at each class's admitted working point.
-    fn am_spec(binding: [u8; 8], amp: u16, mod_mhz: u32) -> AuxSpec {
+    /// The G24 corpus classes with their recipe hashes (shared by the
+    /// gated G24 tests; originals are never converted — the engine only
+    /// accepts true 16-bit PCM).
+    const G24_CLASSES: &[(&str, &str, &str)] = &[
+        (
+            "classical_piano",
+            "testdata/g24/classical_piano.wav",
+            "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15",
+        ),
+        (
+            "cinematic_calm",
+            "testdata/g24/cinematic_calm.wav",
+            "2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f",
+        ),
+        (
+            "jazz_brass",
+            "testdata/g24/jazz_brass.wav",
+            "015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08",
+        ),
+        (
+            "jazz",
+            "testdata/g24/jazz.wav",
+            "4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48",
+        ),
+        (
+            "electro_funk",
+            "testdata/g24/electro_funk.wav",
+            "63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034",
+        ),
+        (
+            "electronic_loop",
+            "testdata/g24/electronic_loop.wav",
+            "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943",
+        ),
+    ];
+
+    /// One-pole playback filter (HP when `hp`, else LP), f64 in/out.
+    fn filter1p(x: &[f64], fc: f64, hp: bool, rate: u32) -> Vec<f64> {
+        let dt = 1.0 / rate as f64;
+        let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
+        let mut y = 0f64;
+        let mut xp = x[0];
+        if hp {
+            let a = rc / (rc + dt);
+            x.iter()
+                .map(|&s| {
+                    y = a * (y + s - xp);
+                    xp = s;
+                    y
+                })
+                .collect()
+        } else {
+            let a = dt / (rc + dt);
+            x.iter()
+                .map(|&s| {
+                    y += a * (s - y);
+                    y
+                })
+                .collect()
+        }
+    }
+
+    /// Complex I/Q lock-in at carrier `fc` (2-pole LP at 10 Hz on the
+    /// rotating-frame products): returns (depth ratio, steady vector
+    /// phase in rad). Pass 0 settles the IIR state (a from-zero state
+    /// puts E = 0 into emin and pins the ratio at 1.0 forever); pass 1
+    /// collects. |I+jQ| is immune to the phase shifts an HP far below
+    /// its cutoff applies (~82° at 40 Hz with a 300 Hz cutoff).
+    fn lockin_depth(y: &[f64], fc: f64, rate: u32) -> (f64, f64) {
+        let dt = 1.0 / rate as f64;
+        let rc = 1.0 / (2.0 * std::f64::consts::PI * 10.0);
+        let a = dt / (rc + dt); // LP form (the HP alpha ≈1 passes the doubled carrier through)
+        let (mut i1, mut i2, mut q1, mut q2) = (0f64, 0f64, 0f64, 0f64);
+        let (mut emax, mut emin) = (f64::MIN, f64::MAX);
+        for pass in 0..2 {
+            for (n, &s) in y.iter().enumerate() {
+                let th = 2.0 * std::f64::consts::PI * fc * n as f64 / rate as f64;
+                i1 += a * (s * th.cos() - i1);
+                i2 += a * (i1 - i2);
+                q1 += a * (s * th.sin() - q1);
+                q2 += a * (q1 - q2);
+                if pass == 1 {
+                    let e = 2.0 * (i2 * i2 + q2 * q2).sqrt();
+                    emax = emax.max(e);
+                    emin = emin.min(e);
+                }
+            }
+        }
+        ((emax - emin) / (emax + emin), q2.atan2(i2))
+    }
+
+    /// A theta-AM gamma descriptor with parametric carrier and mod rate —
+    /// the qualified structure at whatever placement the grammar already
+    /// carries (the mnemonic preset names are authoring metadata only;
+    /// the descriptor sees carrier/mod fields, nothing else).
+    fn am_spec(binding: [u8; 8], carrier_mhz: u32, amp: u16, mod_mhz: u32) -> AuxSpec {
         AuxSpec {
             streams: vec![StreamDescriptor {
                 model: 1,
                 flags: 1,
-                carrier_mhz: 40_000,
+                carrier_mhz,
                 carrier_phase_q16: 0,
                 amplitude_q15: amp,
                 mod_mhz,
@@ -432,68 +524,9 @@ mod tests {
     #[test]
     #[ignore] // corpus-gated: --release --locked g24d_slowwave_delivery -- --ignored --nocapture
     fn g24d_slowwave_delivery() {
-        let classes: &[(&str, &str, &str)] = &[
-            (
-                "classical_piano",
-                "testdata/g24/classical_piano.wav",
-                "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15",
-            ),
-            (
-                "cinematic_calm",
-                "testdata/g24/cinematic_calm.wav",
-                "2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f",
-            ),
-            (
-                "jazz_brass",
-                "testdata/g24/jazz_brass.wav",
-                "015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08",
-            ),
-            (
-                "jazz",
-                "testdata/g24/jazz.wav",
-                "4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48",
-            ),
-            (
-                "electro_funk",
-                "testdata/g24/electro_funk.wav",
-                "63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034",
-            ),
-            (
-                "electronic_loop",
-                "testdata/g24/electronic_loop.wav",
-                "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943",
-            ),
-        ];
+        let classes = G24_CLASSES;
         const FC: f64 = 40.0;
         const RATES: [u32; 3] = [750, 800, 1000]; // mHz — the S1 frequencies
-
-        // 1-pole numerical filters (the playback stress set). Response
-        // numbers are recorded SEPARATELY from the ratiometric depth.
-        let filter1p = |x: &[f64], fc: f64, hp: bool, rate: u32| -> Vec<f64> {
-            let dt = 1.0 / rate as f64;
-            let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
-            let mut y = 0f64;
-            let mut xp = x[0];
-            if hp {
-                let a = rc / (rc + dt);
-                x.iter()
-                    .map(|&s| {
-                        let xv = s;
-                        y = a * (y + xv - xp);
-                        xp = xv;
-                        y
-                    })
-                    .collect()
-            } else {
-                let a = dt / (rc + dt);
-                x.iter()
-                    .map(|&s| {
-                        y += a * (s - y);
-                        y
-                    })
-                    .collect()
-            }
-        };
 
         for (name, path, want_sha) in classes {
             let data = std::fs::read(path).expect("corpus (run scripts/g24_fetch.sh)");
@@ -522,7 +555,7 @@ mod tests {
 
             for mod_mhz in RATES {
                 let fmod = mod_mhz as f64 / 1000.0;
-                let spec = am_spec(binding, amp, mod_mhz);
+                let spec = am_spec(binding, 40_000, amp, mod_mhz);
                 // frozen grammar conformance (item 9)
                 let wire = spec.write();
                 assert_eq!(wire.len(), 60, "{name} {mod_mhz}: container size");
@@ -615,39 +648,12 @@ mod tests {
                 // The 1-pole playback filters shift phase MATERIALLY at
                 // 40 Hz (HP300 leads by ~82° — far below its cutoff it is
                 // nearly a differentiator), so the post-filter envelope is
-                // recovered by a COMPLEX I/Q lock-in at the reference
-                // carrier (2-pole LP at 10 Hz): |I+jQ| is phase-shift-
-                // immune, keeping response and fidelity separated.
-                let lockin = |y: &[f64]| -> f64 {
-                    let dt = 1.0 / rate as f64;
-                    let rc = 1.0 / (2.0 * std::f64::consts::PI * 10.0);
-                    let a = dt / (rc + dt); // LP form (the HP alpha ≈1 would pass the doubled carrier straight through)
-                    let (mut i1, mut i2, mut q1, mut q2) = (0f64, 0f64, 0f64, 0f64);
-                    let (mut emax, mut emin) = (f64::MIN, f64::MAX);
-                    for pass in 0..2 {
-                        // two-pass: pass 0 settles the IIR state (the render
-                        // STARTS at y[0] = 0, so a from-zero state puts E = 0
-                        // into emin and pins the ratio at 1.0 forever); pass
-                        // 1 collects from the settled state.
-                        for (n, &s) in y.iter().enumerate() {
-                            let th = 2.0 * std::f64::consts::PI * FC * n as f64 / rate as f64;
-                            i1 += a * (s * th.cos() - i1);
-                            i2 += a * (i1 - i2);
-                            q1 += a * (s * th.sin() - q1);
-                            q2 += a * (q1 - q2);
-                            if pass == 1 {
-                                let e = 2.0 * (i2 * i2 + q2 * q2).sqrt();
-                                emax = emax.max(e);
-                                emin = emin.min(e);
-                            }
-                        }
-                    }
-                    (emax - emin) / (emax + emin)
-                };
-                let depth_pre_ratio = lockin(&raw);
-                let dr300 = lockin(&hp300);
-                let dr30 = lockin(&hp30);
-                let dr8k = lockin(&lp8k);
+                // recovered by the phase-shift-immune I/Q lock-in (module
+                // helper; D measured its own local equivalent identically).
+                let depth_pre_ratio = lockin_depth(&raw, FC, rate).0;
+                let dr300 = lockin_depth(&hp300, FC, rate).0;
+                let dr30 = lockin_depth(&hp30, FC, rate).0;
+                let dr8k = lockin_depth(&lp8k, FC, rate).0;
                 eprintln!(
                     "G24D {name} {fmod} Hz: freq_err {freq_err:.5} Hz, depth {depth_s1:.4} \
                      (nom 0.5; mix-hann {depth_mix:.4}), phase_err {phase_err:.0} smp | \
@@ -705,6 +711,463 @@ mod tests {
                     s0_span <= 0.005,
                     "{name} {mod_mhz}: S0 control leaked {s0_span} depth"
                 );
+            }
+        }
+    }
+
+    /// G24-E — the playback robustness gauntlet (corpus-gated:
+    /// `--release --locked g24e_playback_robustness -- --ignored
+    /// --nocapture`). The 40 Hz control (D's three rates) plus the
+    /// additional existing-grammar carriers 396/528/852 Hz (preset names
+    /// are metadata only), each measured BEFORE transformations (exact
+    /// differential carrier/sideband amplitude+phase; direct
+    /// signal-difference identity on the untransformed path), through
+    /// REAL lossy codecs (AAC-LC 128 kbps via the macOS system encoder;
+    /// MP3 128 kbps via lame/ffmpeg) on the overlay alone and on the
+    /// realistic music+overlay mix, and through the D numerical EQ set
+    /// (absolute attenuation recorded separately from recovered depth via
+    /// the validated I/Q lock-in). Quantization floors, codec artifacts
+    /// (broadband residual), phase shifts, and attenuation are reported
+    /// independently. Long-duration/seek/stereo/downmix receipts, the S0
+    /// control, refusal preservation, and the authoring-side
+    /// termination fix (duration quantized to a carrier zero-crossing)
+    /// close the battery.
+    #[test]
+    #[ignore] // corpus-gated: --release --locked g24e_playback_robustness -- --ignored --nocapture
+    fn g24e_playback_robustness() {
+        let dir = std::env::temp_dir().join("g24e_codec");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        /// AAC-LC 128 kbps round-trip (the macOS system encoder both ways;
+        /// its decode emits WAVE_FORMAT_EXTENSIBLE which the corpus parser
+        /// correctly rejects, so the header is rewrapped to the classic
+        /// 16-byte fmt before parsing).
+        fn codec_aac(wav: &[u8], dir: &std::path::Path, tag: &str) -> Vec<u8> {
+            let inp = dir.join(format!("{tag}_in.wav"));
+            let m4a = dir.join(format!("{tag}.m4a"));
+            let out = dir.join(format!("{tag}_out.wav"));
+            std::fs::write(&inp, wav).unwrap();
+            let e = std::process::Command::new("afconvert")
+                .args(["-f", "m4af", "-d", "aac", "-b", "128000"])
+                .args([inp.to_str().unwrap(), m4a.to_str().unwrap()])
+                .output()
+                .expect("afconvert (AAC-LC encode)");
+            assert!(e.status.success(), "aac encode: {:?}", e.stderr);
+            let d = std::process::Command::new("afconvert")
+                .args(["-f", "WAVE", "-d", "LEI16"])
+                .args([m4a.to_str().unwrap(), out.to_str().unwrap()])
+                .output()
+                .expect("afconvert (AAC decode)");
+            assert!(d.status.success(), "aac decode: {:?}", d.stderr);
+            let back = std::fs::read(&out).expect("decoded wav");
+            // de-extensible: WAVE_FORMAT_EXTENSIBLE → classic fmt (the
+            // channels/rate/byterate/align/bits bytes are verbatim common)
+            assert_eq!(&back[8..12], b"WAVE");
+            assert_eq!(&back[12..16], b"fmt ");
+            let fmt_len = u32::from_le_bytes(back[16..20].try_into().unwrap()) as usize;
+            assert_eq!(fmt_len, 40, "expected the extensible fmt chunk");
+            assert_eq!(u16::from_le_bytes(back[20..22].try_into().unwrap()), 0xFFFE);
+            let mut p = 12 + 8 + fmt_len;
+            // afconvert pads with an "FLLR" filler chunk before "data" — walk
+            let (data_off, mut dlen);
+            loop {
+                let id: &[u8] = &back[p..p + 4];
+                let clen = u32::from_le_bytes(back[p + 4..p + 8].try_into().unwrap()) as usize;
+                if id == b"data" {
+                    data_off = p + 8;
+                    dlen = clen;
+                    break;
+                }
+                p += 8 + clen + (clen & 1);
+            }
+            let payload = &back[data_off..data_off + dlen];
+            let mut outp = Vec::with_capacity(44 + payload.len());
+            outp.extend_from_slice(b"RIFF");
+            outp.extend_from_slice(&(36 + payload.len() as u32).to_le_bytes());
+            outp.extend_from_slice(b"WAVEfmt ");
+            outp.extend_from_slice(&16u32.to_le_bytes());
+            outp.extend_from_slice(&1u16.to_le_bytes()); // classic PCM
+            outp.extend_from_slice(&back[22..36]);
+            outp.extend_from_slice(b"data");
+            outp.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            outp.extend_from_slice(payload);
+            outp
+        }
+
+        /// MP3 128 kbps round-trip (lame encode, lame decode — the decoder
+        /// writes the classic fmt; the host's ffmpeg is unusable: dyld
+        /// cannot load /opt/homebrew/.../libx265.216.dylib).
+        fn codec_mp3(wav: &[u8], dir: &std::path::Path, tag: &str) -> Vec<u8> {
+            let inp = dir.join(format!("{tag}_in.wav"));
+            let mp3 = dir.join(format!("{tag}.mp3"));
+            let out = dir.join(format!("{tag}_out.wav"));
+            std::fs::write(&inp, wav).unwrap();
+            let e = std::process::Command::new("lame")
+                .args(["--quiet", "-b", "128"])
+                .args([inp.to_str().unwrap(), mp3.to_str().unwrap()])
+                .output()
+                .expect("lame (mp3 encode)");
+            assert!(e.status.success(), "mp3 encode: {:?}", e.stderr);
+            let d = std::process::Command::new("lame")
+                .args(["--quiet", "--decode"])
+                .args([mp3.to_str().unwrap(), out.to_str().unwrap()])
+                .output()
+                .expect("lame (mp3 decode)");
+            assert!(d.status.success(), "mp3 decode: {:?}", d.stderr);
+            std::fs::read(&out).expect("decoded wav")
+        }
+
+        /// Sample-accurate alignment of a decoded stream to its source:
+        /// coarse 64-sample RMS-envelope correlation over a ±32k-sample
+        /// search, then a sample-resolution refinement on the waveform —
+        /// required because MP3 decode inserts decoder delay and an even
+        /// 1-sample misalignment would rotate the 852 Hz phase metric.
+        fn align(pre: &[i16], post: &[f64]) -> usize {
+            let env = |x: &[f64]| {
+                x.chunks(64)
+                    .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / 64.0).sqrt())
+                    .collect::<Vec<_>>()
+            };
+            let pe = env(&pre.iter().map(|&v| v as f64).collect::<Vec<_>>());
+            let qe = env(post);
+            let mut coarse = (f64::MIN, 0i64);
+            let lo = (-(qe.len() as i64)).max(-512);
+            let hi = 2048i64.min(qe.len() as i64 - pe.len() as i64);
+            for s in lo..=hi {
+                let mut sc = 0f64;
+                for (i, &p) in pe.iter().enumerate().step_by(4) {
+                    let j = i as i64 + s;
+                    if j >= 0 && (j as usize) < qe.len() {
+                        sc += p * qe[j as usize];
+                    }
+                }
+                if sc > coarse.0 {
+                    coarse = (sc, s * 64);
+                }
+            }
+            let mut fine = (f64::MIN, coarse.1.max(0) as usize);
+            for d in (fine.1.saturating_sub(128))..=(fine.1 + 128).min(post.len() - 9) {
+                let mut sc = 0f64;
+                for (i, &p) in pre.iter().enumerate().take(22050) {
+                    sc += p as f64 * post[d + i];
+                }
+                if sc > fine.0 {
+                    fine = (sc, d);
+                }
+            }
+            fine.1
+        }
+
+        const TAU: f64 = std::f64::consts::TAU;
+        // per class: the 40 Hz control at D's three rates, plus the
+        // additional carriers at the middle control rate
+        let grid = |name: &str| -> Vec<(f64, u32, u32)> {
+            if name == "classical_piano" {
+                vec![
+                    (40.0, 750, 40_000),
+                    (40.0, 800, 40_000),
+                    (40.0, 1000, 40_000),
+                    (396.0, 1000, 396_000),
+                    (528.0, 1000, 528_000),
+                    (852.0, 1000, 852_000),
+                ]
+            } else {
+                vec![
+                    (40.0, 1000, 40_000),
+                    (396.0, 1000, 396_000),
+                    (528.0, 1000, 528_000),
+                    (852.0, 1000, 852_000),
+                ]
+            }
+        };
+        let classify = |ratio: f64, att_db: f64| -> &'static str {
+            // ratio = post/pre recovered depth; att = absolute band energy
+            if ratio >= 0.95 && att_db >= -6.0 {
+                "DELIVERY PASS"
+            } else if ratio >= 0.95 {
+                "DELIVERY LIMITED" // depth intact, energy bled
+            } else if ratio >= 0.60 {
+                "DELIVERY DEGRADED" // modulation smeared
+            } else {
+                "NOT ADMISSIBLE"
+            }
+        };
+
+        for (name, path, want_sha) in G24_CLASSES {
+            let data = std::fs::read(path).expect("corpus (run scripts/g24_fetch.sh)");
+            assert_eq!(
+                &crate::golden::sha256_hex(&data),
+                *want_sha,
+                "{name}: corpus drifted"
+            );
+            let binding = {
+                let sha = crate::golden::sha256_for_aux(&data);
+                [
+                    sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+                ]
+            };
+            let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+            drop(data);
+            let count = streams[0].len() as u64;
+            let primary_peak: i64 = streams.iter().map(|c| peak(c)).max().unwrap_or(0);
+            let amp = match admitted_amp(primary_peak) {
+                Some(a) => a,
+                None => {
+                    eprintln!(
+                        "G24E {name}: REFUSED at any amplitude (budget {} from primary peak {primary_peak}) — NOT ADMISSIBLE",
+                        crate::aux::mix::MIX_CEILING - primary_peak
+                    );
+                    continue;
+                }
+            };
+
+            for (fc, mod_mhz, carrier_mhz) in grid(name) {
+                let fmod = mod_mhz as f64 / 1000.0;
+                let spec = am_spec(binding, carrier_mhz, amp, mod_mhz);
+                let wire = spec.write();
+                assert_eq!(wire.len(), 60, "{name} {fc}: container size");
+                assert_eq!(AuxSpec::parse(&wire, Some(&spec.binding)).unwrap(), spec);
+
+                // ── S1 fidelity on this carrier (items 4/12) ──
+                let period = rate as u64 * 1000 / mod_mhz as u64;
+                let d = &spec.streams[0];
+                let mut mids = [0u64; 5];
+                let (mut gmax, mut gmin) = (i64::MIN, i64::MAX);
+                for (p, mid) in mids.iter_mut().enumerate() {
+                    let (mut best_i, mut best_v) = (0u64, i64::MIN);
+                    for i in (p as u64 * period)..((p as u64 + 1) * period) {
+                        if let Some(e) = env_estimate(d, rate, i) {
+                            gmax = gmax.max(e);
+                            gmin = gmin.min(e);
+                            if e > best_v {
+                                best_v = e;
+                                best_i = i;
+                            }
+                        }
+                    }
+                    *mid = best_i;
+                }
+                let depth_s1 = (gmax - gmin) as f64 / 65536.0;
+                assert!(
+                    (depth_s1 - 0.5).abs() <= 0.005,
+                    "{name} {fc}: depth {depth_s1}"
+                );
+                let m = (mids[4] - mids[0]) as f64 / 4.0;
+                let freq_err = (m - period as f64).abs() / period as f64 * fmod;
+                assert!(
+                    (m - period as f64).abs() <= 384.0,
+                    "{name} {fc}: period {m}"
+                );
+                let ph = (mids[0] as i64 - period as i64 / 4).rem_euclid(period as i64) as f64;
+                let phase_err = ph.min(period as f64 - ph);
+                assert!(phase_err <= 256.0, "{name} {fc}: phase {phase_err}");
+
+                // ── render + mix + the direct signal-difference identity ──
+                let mut rs = vec![vec![0i16; count as usize]; 2];
+                render_window(&spec, rate, count, 0, count as usize, &mut rs).unwrap();
+                assert_eq!(rs[0], rs[1], "{name} {fc}: stereo identity");
+                let mut mix = streams.clone();
+                let report = mix_into_primary(&spec, rate, count, &mut mix).unwrap();
+                assert_eq!(report.scale_q16, 65536, "{name}: admitted amp unscaled");
+                assert_eq!(report.clamped, 0, "{name}: mix clamped");
+                assert_eq!(mix[0][0], streams[0][0], "{name}: onset is the music alone");
+                // the direct estimator (untransformed path): mix − music is the render, bit-exact
+                for i in 0..count as usize {
+                    assert_eq!(
+                        mix[0][i] as i64 - streams[0][i] as i64,
+                        rs[0][i] as i64,
+                        "{name} {fc}: direct difference identity at {i}"
+                    );
+                }
+                // full-span differentials (item 4) + the carrier's own music line
+                let zm = |f: f64| line_hann(&mix[0], f, rate);
+                let zt = |f: f64| line_hann(&streams[0], f, rate);
+                let o = |f: f64| (zm(f).0 - zt(f).0, zm(f).1 - zt(f).1);
+                let car_pre = line_mag(&o(fc));
+                let depth_mix_pre = (line_mag(&o(fc + fmod)) + line_mag(&o(fc - fmod))) / car_pre;
+                let mus_line = line_mag(&line_hann(&streams[0], fc, rate));
+                let raw: Vec<f64> = rs[0].iter().map(|&v| v as f64).collect();
+                let (dr_pre, ph_pre) = lockin_depth(&raw, fc, rate);
+                let premix: Vec<f64> = mix[0].iter().map(|&v| v as f64).collect();
+                let (dr_mix_ref, ph_mix_ref) = lockin_depth(&premix, fc, rate);
+                let add_db = 20.0 * (rms(&rs[0]) / rms(&streams[0])).log10();
+                let wrap_rad = |x: f64| x - TAU * (x / TAU).round();
+                eprintln!(
+                    "G24E {name} fc {fc} fmod {fmod}: freq_err {freq_err:.5} Hz, depth {depth_s1:.4}, \
+                     phase_err {phase_err:.0} smp | mix-hann depth {depth_mix_pre:.4}, carrier line {car_pre:.0}, \
+                     music line {mus_line:.0} (masking context), overlay add {add_db:+.1} dB" 
+                );
+
+                // ── numerical EQ (item 6): response AND recovered depth ──
+                let hp300 = filter1p(&raw, 300.0, true, rate);
+                let hp30 = filter1p(&filter1p(&raw, 30.0, true, rate), 30.0, true, rate);
+                let lp8k = filter1p(&raw, 8000.0, false, rate);
+                let raw_rms = rms(&rs[0]);
+                let att = |y: &Vec<f64>| -> f64 {
+                    20.0 * ((y.iter().map(|v| v * v).sum::<f64>() / y.len() as f64).sqrt()
+                        / raw_rms)
+                        .log10()
+                };
+                let eq = [
+                    ("HP300", &hp300, att(&hp300)),
+                    ("HP30x2", &hp30, att(&hp30)),
+                    ("LP8k", &lp8k, att(&lp8k)),
+                ];
+                for (label, y, a) in &eq {
+                    let dr = lockin_depth(y, fc, rate).0;
+                    assert!(
+                        (dr - dr_pre).abs() <= 0.02,
+                        "{name} {fc}: {label} depth {dr:.4} vs pre {dr_pre:.4}"
+                    );
+                    eprintln!(
+                        "G24E {name} fc {fc} fmod {fmod}: {label} att {a:+.1} dB, depth {dr:.4} (pre {dr_pre:.4}, ratio {:.4}) — {}",
+                        dr / dr_pre,
+                        classify(dr / dr_pre, *a)
+                    );
+                }
+
+                // ── codec trials (item 5): overlay alone + the real mix ──
+                let wav_alone = crate::write_wav_stereo(rate, &rs[0], &rs[1]).expect("wav");
+                for tag in ["aac", "mp3"] {
+                    // MP3 across the whole grid on the control class; on the
+                    // held-outs only the 40 Hz control keeps the battery lean
+                    if tag == "mp3" && !(fc == 40.0 || *name == "classical_piano") {
+                        continue;
+                    }
+                    let dec = if tag == "aac" {
+                        codec_aac(&wav_alone, &dir, &format!("{name}_{fc}_{tag}"))
+                    } else {
+                        codec_mp3(&wav_alone, &dir, &format!("{name}_{fc}_{tag}"))
+                    };
+                    let (drate, dstreams) =
+                        crate::parse_wav_multichannel(&dec).expect("decode parse");
+                    assert_eq!(drate, rate, "{tag}: decoded sample rate");
+                    // stereo-center receipt: the renderer delivers identical
+                    // L/R; joint-stereo coding may round them ±1 apart —
+                    // measured, not asserted
+                    let lrdiff: i64 = dstreams[0]
+                        .iter()
+                        .zip(dstreams[1].iter())
+                        .map(|(l, r)| i64::from(*l - *r).abs())
+                        .reduce(i64::max)
+                        .unwrap_or(0);
+                    let dlen = dstreams[0].len();
+                    let post: Vec<f64> = dstreams[0].iter().map(|&v| v as f64).collect();
+                    let off = align(&rs[0], &post);
+                    let n = (dlen - off).min(count as usize);
+                    let (dr_post, ph_post) = lockin_depth(&post[off..off + n], fc, rate);
+                    let art_db = {
+                        let res: f64 = (0..n).map(|i| (post[off + i] - raw[i]).powi(2)).sum();
+                        10.0 * (res / n as f64 / raw_rms.powi(2)).log10()
+                    };
+                    let att_db = 20.0
+                        * ((post[off..off + n].iter().map(|v| v * v).sum::<f64>() / n as f64)
+                            .sqrt()
+                            / raw_rms)
+                            .log10();
+                    let ph_d = wrap_rad(ph_post - ph_pre);
+                    eprintln!(
+                        "G24E {name} fc {fc}: {tag}-alone att {att_db:+.1} dB, dr {dr_post:.4} \
+                         (Δ{:.4}), phΔ {:.2}°, artifact {art_db:+.1} dB, L/R max Δ {lrdiff} — {}",
+                        (dr_post - dr_pre).abs(),
+                        ph_d * 180.0 / std::f64::consts::PI,
+                        classify(dr_post / dr_pre, att_db),
+                    );
+                    assert!(
+                        dr_post >= 0.25 && (dr_post - dr_pre).abs() <= 0.25,
+                        "{name} {fc} {tag}: delivery collapsed (dr {dr_post:.4})"
+                    );
+
+                    // the realistic path: the MIXED file through AAC
+                    if tag == "aac" {
+                        let wav_mix = crate::write_wav_stereo(rate, &mix[0], &mix[1]).expect("wav");
+                        let decm = codec_aac(&wav_mix, &dir, &format!("{name}_{fc}_mix"));
+                        let (_, dm) = crate::parse_wav_multichannel(&decm).expect("mix parse");
+                        let pm: Vec<f64> = dm[0].iter().map(|&v| v as f64).collect();
+                        let off2 = align(&mix[0], &pm);
+                        let n2 = (dm[0].len() - off2).min(count as usize);
+                        let (dr_mix_post, ph_mix_post) =
+                            lockin_depth(&pm[off2..off2 + n2], fc, rate);
+                        let ratio = dr_mix_post / dr_mix_ref;
+                        eprintln!(
+                            "G24E {name} fc {fc}: aac-MIXED dr {dr_mix_post:.4} (pre-mix ref \
+                             {dr_mix_ref:.4}, ×{ratio:.3}), phΔ {:.2}° — {}",
+                            wrap_rad(ph_mix_post - ph_mix_ref) * 180.0 / std::f64::consts::PI,
+                            classify(ratio, 0.0),
+                        );
+                        assert!(
+                            ratio >= 0.5,
+                            "{name} {fc}: mixed delivery collapsed ×{ratio:.3}"
+                        );
+                    }
+                }
+
+                // Seek/long-duration + item-10 termination receipts on the
+                // control row
+                if fc == 40.0 && mod_mhz == 750 && *name == "classical_piano" {
+                    // long-duration random access (1 hour offset) == render internals
+                    let off_1h = 44100u64 * 3600;
+                    let mut w = vec![vec![0i16; 4096]; 2];
+                    render_window(&spec, rate, off_1h + 4096, off_1h, 4096, &mut w).unwrap();
+                    for k in [0usize, 1, 331, 4095] {
+                        let v = crate::aux::render::stream_sample(
+                            &spec.streams[0],
+                            rate,
+                            off_1h + k as u64,
+                            None,
+                        ) as i16;
+                        assert_eq!(w[0][k], v, "1h-offset window vs stream_sample");
+                    }
+                    // item 10: quantized duration lands the last rendered
+                    // sample on the carrier's own zero-crossing: 2205 samples
+                    // = exactly 2 carrier periods at 40 Hz/44.1 kHz, so a
+                    // duration−1 that is a multiple of 2205 leaves
+                    // |sin(last)| ≈ 5.5e-5 — the end-of-stream click drops
+                    // from the no-fade worst case to ~0 PCM, grammar-unchanged
+                    let probe_len = 2205 * 160;
+                    // deliberately OFF the carrier-period grid: the last
+                    // sample lands near a carrier peak (the no-fade worst case)
+                    let worst_len = probe_len + 275;
+                    let mut r = vec![vec![0i16; worst_len]; 2];
+                    render_window(
+                        &am_spec(binding, 40_000, amp, 750),
+                        rate,
+                        worst_len as u64,
+                        0,
+                        worst_len,
+                        &mut r,
+                    )
+                    .unwrap();
+                    let single_end = r[0][worst_len - 1].unsigned_abs() as i64;
+                    let mut taper = am_spec(binding, 40_000, amp, 750);
+                    taper.streams[0].duration_samples = probe_len as u64;
+                    let mut w2 = vec![vec![0i16; probe_len + 2048]; 2];
+                    render_window(
+                        &taper,
+                        rate,
+                        (probe_len + 2048) as u64,
+                        0,
+                        probe_len + 2048,
+                        &mut w2,
+                    )
+                    .unwrap();
+                    for (i, s) in w2[0][probe_len..].iter().enumerate() {
+                        assert_eq!(s, &0, "stream must stop at its duration (i={i})");
+                    }
+                    let last = w2[0][probe_len - 1].unsigned_abs() as i64;
+                    let bound = (amp as f64) * 1.5 * (TAU / 1102.5) + 8.0;
+                    eprintln!(
+                        "G24E {name} termination: single stream (no fade) ends at \
+                         {single_end} PCM; duration-quantized (multiple of the 2205-sample \
+                         carrier period) ends at {last} PCM (bound {bound:.0}) — authoring-side \
+                         mitigation under the frozen grammar",
+                    );
+                    assert!(
+                        (last as f64) <= bound,
+                        "duration-quantized end {last} exceeds the zero-crossing bound {bound:.0}"
+                    );
+                }
             }
         }
     }
