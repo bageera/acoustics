@@ -1,0 +1,69 @@
+# G26 — Beets / ACOUSTICS / Navidrome interoperability (engineering gate)
+
+Starting checkpoint: G24 FROZEN at the G24-G closure (`a7af566`). G26 is a
+NEW interoperability gate — it reopens nothing in the G24 record and adopts
+no new carrier, selector or grammar.
+
+## Objective
+
+Demonstrate that **Beets-managed music survives the complete
+Beets → ACOUSTICS 0.13.0 (+ verified ACAUX) → Navidrome → playback-client
+path** with its original PCM intact and the authored theta-rate modulation
+reproducibly delivered. Success = reproducible digital delivery from a real
+library. Success does NOT mean any therapeutic, entrainment, focus or sleep
+effect — the neurological question is OUTSIDE this gate (see bounds).
+
+## Test matrix
+
+| # | Test | Question | Acceptance | Instrument |
+|---|------|----------|-----------|------------|
+| 1 | Codec integrity | Does ACOUSTICS reconstruct Beets-managed music exactly? | Bit-identical PCM | CLI `encode`/`decode` + python struct byte-compare (release gate pattern) |
+| 2 | ACAUX integrity | Does the sidecar stay associated with the correct payload? | Binding verification passes; wrong payload REJECTED | `acoustics aux verify`, sha256-of-payload binding |
+| 3 | Modulation fidelity | Does rendering preserve the specified 5.859 Hz AM envelope? | Frequency/depth/phase within the S1-qualified tolerances | the G24-D instruments (ratiometric demod, I/Q lock-in) reused as-is |
+| 4 | Musical integration | Does the overlay dominate or interfere with the music? | Measured, recorded — added energy + local line, no threshold invented here | G24-E/F estimators (Hann lines, mix energy) |
+| 5 | Streaming delivery | Does the modulation survive Navidrome's ACTUAL streaming path? | Carrier + sidebands recovered post-retrieval from the real HTTP stream; depth ratio and added energy recorded | post-stream fetch → the same D/E demod; codec/transcode provenance recorded per the G24-E receipt style |
+| 6 | Neurological response | Does listening change measured theta activity? | **OUTSIDE THE INTEGRATION TEST** — never measured, never claimed by G26 | a separately preregistered physiological program (per the frozen G24-G verdict) |
+
+## First real-library experiment
+
+One existing **qualified 60-byte ACAUX sidecar** (the grammar's canonical
+theta configuration: 40 Hz carrier, 5.859 Hz theta AM, depth 0.5, 0.75 FS,
+routing both) bound to **its exact matching payload**. The published CLI
+exposes `aux inspect|verify|render|mix` only — descriptor authoring is NOT
+a CLI feature, by design (the G24-G authoring rule). Binding a sidecar to a
+fresh library payload uses the same in-crate API the golden-sidecar and G24
+tests use; the sidecar bytes then move through the pipeline as opaque data
+and every stage (Beets import, ACOUSTICS verify, Navidrome serve, client
+fetch) re-verifies rather than re-authors.
+
+## Environment (preconditions)
+
+- **Beets**: library manager holding real 16-bit PCM WAV files with
+  metadata. Not present on this host or the probed LAN (checked 2026-12-10).
+- **Navidrome**: streaming server (default :4533) serving the same library.
+  Not present on this host or the probed LAN. Docker daemon down
+  (colima socket not running).
+- The gauntlet itself reuses the G24 corpus as the development fixture;
+  the REAL-library measurements additionally require the preconditions
+  above. Missing infrastructure is recorded as a limitation, never
+  simulated: mockups of the streaming stage would fake exactly the row
+  this gate exists to measure.
+
+## Boundaries (carried verbatim from the frozen record)
+
+- Original PCM preserved at every stage; archival decode reconstructs the
+  input exactly.
+- Wire v8 and the ACAUX v1 grammar unchanged; published 0.13.0 unchanged.
+- No neurological, clinical, cognitive, spiritual or sleep-efficacy claim
+  anywhere in G26.
+- No new carrier, selector, descriptor field or CLI authoring feature.
+- Playback-device variability is a delivery measurement, not a fidelity
+  guarantee: claims stay scoped to the tested path (the G24-E/G3 rule:
+  tested transfer functions only).
+
+## Status
+
+- 2026-12-10: charter opened. Rows 1-4's instruments exist and are
+  receipted (G24 + release gate); rows 5's instrument is the G24-E codec
+  battery pointed at the real HTTP stream. Blocker: Beets + Navidrome
+  instance (hosting decision), docker daemon on the chosen host.
