@@ -18,7 +18,7 @@ mixed into archival decoding — decode reconstructs original PCM only):
       (the mix applies the headroom policy; it is a DERIVED artifact,
        not the archival representation)
 
-Supports mono, 16-bit PCM WAV input.";
+Supports mono or stereo, 16-bit PCM WAV input (stereo encodes via wire v8).";
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -49,21 +49,40 @@ fn main() {
     }
 }
 
+fn encode_input(wav: &[u8]) -> Result<(u32, Vec<Vec<i16>>, String), String> {
+    let (rate, streams) = acoustics::parse_wav_multichannel(wav)?;
+    let grammar = match streams.len() {
+        1 => "v7",
+        2 => "v8 stereo",
+        n => {
+            return Err(format!(
+                "{n}-channel input: the encoder grammar supports mono/stereo"
+            ))
+        }
+    };
+    Ok((rate, streams, grammar.to_string()))
+}
+
 fn benchmark(in_path: &str, out_path: &str) -> Result<(), String> {
     let wav = fs::read(in_path).map_err(|e| format!("read {in_path}: {e}"))?;
-    let (rate, samples) = acoustics::parse_wav(&wav)?;
-    let payload = acoustics::encode(rate, &samples)?;
+    let (rate, streams, grammar) = encode_input(&wav)?;
+    let payload = match &streams[..] {
+        [samples] => acoustics::encode(rate, samples)?,
+        [l, r] => acoustics::encode_v8_select(rate, l, r, acoustics::V8Profile::Balanced)?,
+        _ => unreachable!("encode_input admitted 1 or 2 channels"),
+    };
     fs::write(out_path, &payload).map_err(|e| format!("write {out_path}: {e}"))?;
-    let (_, _, model) = acoustics::decode_payload(&payload)?;
-    let pcm_bytes = samples.len() * 2;
+    let n: usize = streams.iter().map(Vec::len).sum();
+    let pcm_bytes = n * 2;
     let pct = (payload.len() as f64 / pcm_bytes as f64) * 100.0;
-    println!(
-        "input:  {in_path}  ({} samples @ {rate} Hz, {pcm_bytes} bytes PCM)",
-        samples.len()
-    );
+    let channels = streams.len();
+    let (_, back, _) = decode_payload_channels(&payload)?;
+    let back_total: usize = back.iter().map(Vec::len).sum();
+    assert_eq!(back_total, n, "decode roundtrip must be exact");
+    println!("input:  {in_path}  ({channels} ch, {pcm_bytes} bytes PCM @ {rate} Hz, {grammar})");
     println!(
         "model:  {} ({} bytes, {:.1}% of PCM)",
-        model_name(&model),
+        grammar,
         payload.len(),
         pct
     );
@@ -71,26 +90,45 @@ fn benchmark(in_path: &str, out_path: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Decode either grammar into per-channel streams. v8 first (mono and
+/// stereo frames share it); the version check sends legacy v7 payloads to
+/// the v7 decoder.
+fn decode_payload_channels(payload: &[u8]) -> Result<(u32, Vec<Vec<i16>>, &str), String> {
+    if let Ok((rate, chans)) = acoustics::decode_v8(payload) {
+        let label = if chans.len() == 2 {
+            "wire v8 stereo"
+        } else {
+            "wire v8"
+        };
+        return Ok((rate, chans, label));
+    }
+    let (rate, samples, _) = acoustics::decode_payload(payload)?;
+    Ok((rate, vec![samples], "v7"))
+}
+
 fn decode_cmd(in_path: &str, out_path: &str) -> Result<(), String> {
     let payload = fs::read(in_path).map_err(|e| format!("read {in_path}: {e}"))?;
-    let (rate, samples, model) = acoustics::decode_payload(&payload)?;
-    let wav = acoustics::write_wav(rate, &samples)?;
+    let (rate, chans, grammar) = decode_payload_channels(&payload)?;
+    let wav = match &chans[..] {
+        [samples] => acoustics::write_wav(rate, samples)?,
+        [l, r] => acoustics::write_wav_stereo(rate, l, r)?,
+        _ => return Err(format!("unsupported channel count {}", chans.len())),
+    };
     fs::write(out_path, &wav).map_err(|e| format!("write {out_path}: {e}"))?;
     println!(
-        "decoded {} samples @ {rate} Hz ({}) -> {out_path} (exact)",
-        samples.len(),
-        model_name(&model)
+        "decoded {} samples/channel @ {rate} Hz ({grammar}) -> {out_path} (exact)",
+        chans[0].len()
     );
     Ok(())
 }
 
 fn info_cmd(in_path: &str) -> Result<(), String> {
     let payload = fs::read(in_path).map_err(|e| format!("read {in_path}: {e}"))?;
-    let (rate, samples, model) = acoustics::decode_payload(&payload)?;
+    let (rate, chans, grammar) = decode_payload_channels(&payload)?;
     println!(
-        "{in_path}: model {}, {} samples @ {rate} Hz, {} bytes",
-        model_name(&model),
-        samples.len(),
+        "{in_path}: grammar {grammar}, {} samples/channel, {} channel(s), {} bytes @ {rate} Hz",
+        chans[0].len(),
+        chans.len(),
         payload.len()
     );
     Ok(())
@@ -228,15 +266,4 @@ fn aux_mix(payload_path: &str, sidecar_path: &str, out_path: &str) -> Result<(),
     );
     println!("written {out_path} ({} samples @ {rate} Hz)", n);
     Ok(())
-}
-
-fn model_name(model: &acoustics::Model) -> String {
-    match model.kind {
-        acoustics::MODEL_RAW => "RAW".into(),
-        acoustics::MODEL_D1 => "D1 (first-order differences)".into(),
-        acoustics::MODEL_D2 => "D2 (second-order differences)".into(),
-        acoustics::MODEL_PERIOD => format!("PERIOD (lag {})", model.param),
-        acoustics::MODEL_OSC => format!("OSC (damped oscillator, variant {})", model.param),
-        _ => format!("unknown({})", model.kind),
-    }
 }

@@ -5,6 +5,18 @@ Format based on Keep a Changelog; versioning is SemVer.
 
 ## [Unreleased]
 
+### CLI (G26): stereo library input — no wire or grammar change
+
+`acoustics benchmark` now accepts stereo 16-bit PCM WAV input (real
+music-library files): stereo encodes through the existing wire v8
+selection path (`encode_v8_select`, Balanced default), mono files keep
+the exact v7 path — the mono v7 payload is byte-identical to the prior
+binary (verified by hash). `acoustics decode`/`info` dispatch on the
+payload's version byte (v8 first: mono and stereo frames; v7 payloads
+fall back unchanged). Receipt: a beets-managed stereo WAV roundtrips the
+CLI **bit-identically** (row 1 of the G26 gate,
+`docs/g26-beets-navidrome.md`).
+
 ### Maintenance milestone (a separate track, not part of the qualified release)
 
 - **Decoder-side resource budgets** (configurable per-call maxima for

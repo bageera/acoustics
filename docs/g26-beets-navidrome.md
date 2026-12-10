@@ -79,11 +79,19 @@ fetch) re-verifies rather than re-authors.
   `format=opus` returns an OggS transcode (318,759 B) and `format=mp3`
   an ID3/MP3 transcode (385,611 B) — real Navidrome ffmpeg transformations
   for the demodulators to quantify. No simulated path needed.
-- **Row-1 blocker (engineering)**: the CLI/library WAV reader is
-  mono-only (`src/lib.rs:283-284`, `channels != 1` → Err) while real
-  libraries are stereo and the wire v8 is stereo-native
-  (`write_wav_stereo`, stereo fixtures, §8.29 precedent). Extending the
-  reader to stereo 16-bit PCM is the contained enabler for rows 1-2 on
-  real music (CLI engineering, not a grammar change; version/publish
-  per the standing flow). Rows 3-5 demodulation measurements proceed on
-  the already-recorded receipts until the loop is closed.
+- **Row-1 enabler shipped (CLI engineering, no wire/grammar change)**:
+  `src/main.rs` dispatches on channel count — stereo input encodes via
+  the existing wire v8 selection path (`encode_v8_select`, Balanced),
+  mono keeps the exact v7 path (`acoustics::encode`, byte-identical to
+  the prior binary by hash), `decode`/`info` dispatch v8-first (mono and
+  stereo frames) with the v7 fallback untouched (the version byte keeps
+  the dispatch clean); `>2` channels rejected with a clear message.
+  Receipts: clippy 0 warnings; suite 133/0 + 41 gated; mono payload
+  hash identical before/after; **the beets-managed stereo WAV
+  roundtrips the CLI bit-identically** (2,822,400 B PCM, 39.1% of PCM
+  payload). CHANGELOG [Unreleased] carries the CLI note; no crate
+  version bump (library API unchanged — the reader/encoder were already
+  in the published surface).
+- Next: row 2 (qualified 60 B sidecar bound to this payload → `aux
+  verify`, incl. wrong-payload rejection), then rows 3-5 (overlay mix
+  through Navidrome raw/opus/mp3 paths → the D/E demodulators).
