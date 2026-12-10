@@ -109,6 +109,12 @@ pub(crate) mod g18;
 #[cfg(test)]
 pub(crate) mod g23;
 
+/// G24 research (the applied theta/gamma/slow-wave program,
+/// docs/g24-program.md) — research-only over the FROZEN ACAUX
+/// representation: no wire change, no crate-version commitment.
+#[cfg(test)]
+pub(crate) mod g24;
+
 /// G21 research (joint minimum description length: the exhaustive
 /// geometry x predictor x backend reference enumeration and the
 /// model-ranking inversion measurement) — research-only, corpus-gated;

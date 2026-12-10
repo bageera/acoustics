@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# G24-A corpus fetcher — the applied-research genre corpus (CC0, hash-locked).
+# Files are LARGE (~110 MB total): stored under testdata/g24/ which is
+# GITIGNORED — acquisition is reproducible from this script + the locked
+# hashes (the repo carries the recipe + provenance, not the bytes).
+# Provenance: OpenGameArt.org per-file licenses (recorded below); the
+# classical piano class re-uses the g12 acquisition (same source URL +
+# hash). Provenance table: docs/g24-program.md.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p testdata/g24
+export UA="acoustics-g24/0.1 (github.com/bageera/acoustics)"
+
+fetch() {
+  local name="$1" url="$2" want="$3"
+  local out="testdata/g24/$name"
+  if [ -f "$out" ] && [ "$(shasum -a 256 "$out" | awk '{print $1}')" = "$want" ]; then
+    echo "have (verified): $out"
+    return
+  fi
+  curl -sL -m 600 -A "$UA" "$url" -o "$out"
+  local got
+  got="$(shasum -a 256 "$out" | awk '{print $1}')"
+  if [ "$got" != "$want" ]; then
+    echo "FAIL: $name hash mismatch (got $got, want $want)" >&2
+    exit 1
+  fi
+  echo "fetched (verified): $out"
+}
+
+# Wikimedia Commons (CC0): piano performance, 16-bit stereo 44.1k — the
+# g12 emotional_piano acquisition, re-fetching under the g24 tree so the
+# program's corpus directory is self-contained.
+fetch classical_piano.wav \
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Emotional_piano.wav" \
+  "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15"
+# OpenGameArt (CC0, uploader Pro Sensory): jazz instrumental,
+# 16-bit stereo 44.1k
+fetch jazz.wav \
+  "https://opengameart.org/sites/default/files/Jazz.wav" \
+  "4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48"
+# OpenGameArt (CC0, "Of Far Different Nature"): electro/funky house,
+# 16-bit stereo 44.1k
+fetch electro_funk.wav \
+  "https://opengameart.org/sites/default/files/Of%20Far%20Different%20Nature%20-%20Funky%20House%20%28CC0%29.wav" \
+  "63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034"
+# OpenGameArt (CC0, RUOK): 160-BPM electronic loop, 16-bit stereo 96k.
+# NOTE G24-A format finding: most OGA/Commons music "WAV" masters are
+# IEEE-float (format 3 — synth_3, void_estate, and the 64 MB Boston Pops
+# 1954 recording all probed float); the engine is 16-bit PCM only and
+# originals are never converted. 16-bit-PCM masters are the scarce
+# resource; each find gets hash-locked here.
+fetch electronic_loop.wav \
+  "https://opengameart.org/sites/default/files/160bpm_electronic_loop.wav" \
+  "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943"
+
+file testdata/g24/*.wav
+echo "G24 corpus verified: 4 classes, hash-locked."
