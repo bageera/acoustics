@@ -417,6 +417,57 @@ libx265.216.dylib), so the codec battery ran entirely on afconvert (AAC-LC,
 macOS system encoder) and lame (MP3); the recorded receipts are encoder-faithful
 both ways.
 
+### Codec-provenance receipts (per the close-out memo: tested IMPLEMENTATIONS, hashes, argv)
+
+The E claim is scoped to the tested implementations, not to codec
+families generally: **slow-wave modulation survived the tested AAC-LC and
+MP3 playback transformations.** FFmpeg-based transcoding was NOT tested
+(missing libx265) and is neither validated nor invalidated by this record.
+
+| codec | tested implementation | status |
+|---|---|---|
+| AAC-LC 128 kbps | macOS `afconvert` 2.0 (CoreAudio; `/usr/bin/afconvert`) | PASS |
+| MP3 128 kbps | `lame` 3.100 64bits (`/opt/homebrew/bin/lame`) | PASS |
+| FFmpeg-based transcoding | unavailable on this host (dyld: libx265.216.dylib missing) | NOT TESTED |
+
+Host: macOS 27.2.1 build 26B131, arm64. Verbatim arguments (as wired in
+`src/g24.rs`): AAC encode `afconvert -f m4af -d aac -b 128000 in.wav
+out.m4a`; AAC decode `afconvert -f WAVE -d LEI16 in.m4a out.wav`; MP3
+encode `lame --quiet -b 128 in.wav out.mp3`; MP3 decode `lame --quiet
+--decode in.mp3 out.wav`. Input format for every row: classic PCM WAV,
+16-bit, stereo, 44.1 kHz (piano 705,600 frames / cinematic 3,277,429 /
+jazz_brass 1,210,109). afconvert's decode emits WAVE_FORMAT_EXTENSIBLE
+(40-byte fmt + an FLLR filler chunk) and is chunk-walked and rewrapped to
+the classic 16-byte fmt in-test before parsing; `lame --decode` emits the
+classic fmt with the input's exact frame count. Output artifact sizes
+(piano 40 Hz canonical row): .m4a 181,999 B; .mp3 257,043 B; decodes match
+the input length (MP3 exactly; AAC priming-compensated).
+
+Reproducibility: `lame` encode is byte-deterministic (a fresh re-encode
+reproduces the recorded artifact exactly). `afconvert` produces a
+deterministic AAC bitstream whose DECODED PCM payload is bit-identical
+across runs, but the .m4a container bytes carry run metadata — so the
+reproducibility object for AAC is the decoded payload, not the container.
+Canonical-row SHA-256 (piano 40 Hz, the 16.0 s row; inputs from the
+locked corpus): overlay render input `d2e743c3…f3da03`; AAC decoded
+PCM payload `1d2e64f1` (16-hex; bit-identical across fresh re-encodes);
+M4A container of record `8c7ac85b…2c720e` (timestamp-dependent);
+`classical_piano_40_aac_out.wav` (rewrapped) `5ae1cf80…188a40`; MP3
+`e5d356ce…73f76`; MP3 decode `6b078e8c…6bd40aa`; mixed-path AAC decode
+`c560e847…af69ea`. Full artifacts remain under $TMPDIR/g24e_codec until
+pruned; the battery regenerates all of them from the hash-locked corpus
+plus the argv above.
+
+### G24-F implication (executed)
+
+Adaptive musical integration proceeded WITHOUT repairing FFmpeg — per the
+close-out memo — reusing the qualified `afconvert`/`lame` paths as the
+playback-transform baseline (see the G24-F section below: closed PASS the
+same day at commit `b0fb49e`, using afconvert for its codec receipt on
+the chosen arm). All boundaries preserved: wire v8 and the ACAUX grammar
+unchanged, published 0.13.0 unchanged, no neurological/sleep-efficacy
+claims.
+
 ## G24-F — adaptive musical integration (closed 2026-12-09, PASS with conditional findings)
 
 Instrument: `src/g24f_adaptive_integration` in `src/g24.rs` (corpus-gated).
