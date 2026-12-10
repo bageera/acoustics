@@ -234,11 +234,95 @@ encode); no CLI selector, no grammar change, no crate version. The
 interference levers stay with amplitude/depth/carrier placement, and the
 only measured delivery discriminators are in G24-E's playback matrix.
 
+## G24-D — slow-wave delivery (closed 2026-12-09, verdict: DIGITAL PASS / ACOUSTIC DELIVERY LIMITED)
 
+Instrument: `src/g24.rs::g24d_slowwave_delivery`. The S1 rates {0.75, 0.8,
+1.0 Hz} on the qualified 40 Hz gamma carrier, depth 0.5, phase 0, stereo,
+full duration, at each class's ADMITTED working point (identical headroom
+rules to A/B/C; the three loud-master refusals are preserved verbatim).
+Fidelity = S1's carrier-gated ratiometric demodulator re-run at the low
+amplitudes — its tolerances HELD verbatim without being assumed (the demod
+cancels amplitude; the depth error at 13-42% FS stays ≤ 3e-4).
+Interference measurements are signal measurements (added energy, crest
+factor, onset/offset discontinuity); none of them is audibility, comfort,
+or efficacy.
 
-G24-D starts from the C record: 0.75/0.8/1 Hz slow-wave modulation on the
-admitted classes — fidelity, acoustic delivery, and disturbance (the S1
-instrument generalizes to the S-sidebands of a 40 Hz carrier at the slow
-rates; the S1/sleep-physiology boundary wording stays binding). Long-duration
-streaming (the earlier G24-H sketch) folds into G24-E's playback matrix,
-which also inherits C's outstanding transcode/EQ stability item.
+Per-class × per-rate receipts (freq_err in Hz vs the declared rate; depth
+recovered from the rendered PCM; phase_err in samples of the envelope peak
+from period/4; `add` = overlay RMS vs music RMS at the admitted amplitude;
+mix-depth via the exact Hann differential on the delivered mix):
+
+| class | rate | freq_err | depth (PCM) | phase_err | add | crest | offset-disc | mix-depth |
+|---|---|---|---|---|---|---|---|---|
+| classical_piano | 0.75 | 0.00013 | 0.5002 | 71 | +0.3 dB | 5.19→4.56 | 34 | 0.5000 |
+| classical_piano | 0.8 | 0.00000 | 0.5001 | 162 | +0.3 dB | 5.19→4.49 | 18 | 0.4999 |
+| classical_piano | 1.0 | 0.00000 | 0.5001 | 155 | +0.3 dB | 5.19→4.61 | 34 | 0.5000 |
+| cinematic_calm (held-out) | 0.75 | 0.00013 | 0.5001 | 64 | **+15.6 dB** | 6.88→2.86 | 6730 | 0.5000 |
+| cinematic_calm (held-out) | 0.8 | 0.00000 | 0.5000 | 151 | **+15.6 dB** | 6.88→2.84 | 15318 | 0.5000 |
+| cinematic_calm (held-out) | 1.0 | 0.00000 | 0.5000 | 153 | **+15.6 dB** | 6.88→2.90 | 19532 | 0.5000 |
+| jazz_brass (held-out) | 0.75 | 0.00012 | 0.5003 | 69 | −3.5 dB | 5.44→5.62 | 1933 | 0.4999 |
+| jazz_brass (held-out) | 0.8 | 0.00000 | 0.5002 | 157 | −3.6 dB | 5.44→5.62 | 2169 | 0.5000 |
+| jazz_brass (held-out) | 1.0 | 0.00000 | 0.5002 | 161 | −3.5 dB | 5.44→5.52 | 3015 | 0.5000 |
+| jazz / electro_funk / electronic_loop | — | REFUSED at any amplitude (budgets −655/−651/−656, per A/B/C) | | | | | | |
+
+Findings:
+
+1. **DIGITAL PASS — the fidelity criterion is met everywhere**: envelope
+   frequency recovered to ≤ 1.3e-4 Hz, depth to ≤ 3e-4 of the declared
+   0.5 (S1's ±0.005 bar holds verbatim at 13-42% FS — the ratiometric
+   demodulator was built amplitude-independent), phase within 162
+   samples (≤ 0.9% of the slow period, floor-scaled), seek and
+   block-boundary rendering bit-exact, onset exactly zero, S0 control
+   leaked ≤ 0.005 depth nowhere.
+2. **The AM envelope SURVIVES linear playback exactly** (the delivery
+   mechanism's key property, measured): through three explicitly
+   identified numerical playback filters — HP 300 Hz (small speaker,
+   −17.6 dB on the overlay), HP 30 Hz ×2 (subsonic, −3.9 dB), LP 8 kHz
+   (the N22 degraded-row class, −0.0 dB) — the recovered depth ratio
+   stays within 0.0003 of the unfiltered value on every
+   class/rate/filter cell (0.5064…0.5087 across all 27 cells). The HP
+   filters shift the carrier's phase by up to ~82° (an HP far below its
+   cutoff is nearly a differentiator), which is EXACTLY why the
+   post-filter demodulator is a complex I/Q lock-in: a |y|-at-gate
+   demod breaks on the phase shift (measured: the ratio pinned at 1.0);
+   the lock-in is phase-immune by construction.
+3. **ACOUSTIC DELIVERY LIMITED — the honest half of the verdict**: the
+   fidelity survives the filters, the ENERGY does not. A plausible
+   small-speaker highpass removes 98% of the overlay's absolute power
+   (−17.6 dB around 40 Hz). Whether the modulation is audible through a
+   given playback chain depends on that chain's 40 Hz behavior — a
+   transfer-function characterization, recorded per filter, NOT an
+   audibility claim (the memo's boundary, kept).
+4. **The disturbance proxies are recorded as measured signals**: on the
+   quiet cinematic class the admitted-amplitude overlay adds +15.6 dB
+   over the music and the mix's crest factor drops 6.88→2.86-2.90 (the
+   overlay dominates the recording's dynamics — the headroom policy
+   admits it because the MASTER's peaks leave budget, while its quiet
+   RMS makes the overlay proportionally loud; this is the amplitude
+   lever C identified, now with numbers). The offset discontinuity (the
+   no-fade end-of-stream, up to 19,532 PCM ≈ 60% FS at cinematic's file
+   end) is a real end-of-playback click potential under the frozen
+   grammar — recorded; authoring-side mitigation (shorter durations,
+   quieter tails) is available, a new fade field is not.
+5. **Item 5's quantization error**: inherited from G24-C's deterministic
+   reference (max 4.39 PCM ≈ 4.79e-4 of a 19%-FS peak) — the slow rates
+   add no new error mechanism; the S1-method depth errors here (≤ 3e-4)
+   ARE that floor expressed in envelope units.
+
+**Disposition: DIGITAL PASS / ACOUSTIC DELIVERY LIMITED.** The slow-wave
+arms are faithfully generated (fidelity within tolerance everywhere,
+continuity exact, controls clean); the delivery characterization shows
+the modulation envelope is invariant under linear playback processing
+while its absolute level is band-placement-dependent (materially
+attenuated by a plausible 300 Hz highpass). No comfort or sleep-quality
+claim is made or authorized. Transcode/EQ field characterizations remain
+G24-E. No renderer change, no grammar change, no crate version.
+
+## Handoff
+
+G24-E (playback robustness) inherits the D filter-response measurements
+and C's outstanding transcode/EQ items; the demodulation instruments here
+(S1 ratiometric + I/Q lock-in) are its reference tools. The G24-A..D
+records leave the qualified representation unchanged; no G24 gate so far
+produced a promotion that touches the frozen grammar or the published
+0.13.0.

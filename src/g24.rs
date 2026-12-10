@@ -380,6 +380,335 @@ mod tests {
         (re, im)
     }
 
+    /// A theta-AM gamma descriptor with parametric mod rate — the G24-D
+    /// slow waves ride the SAME 40 Hz carrier / depth-0.5 structure as the
+    /// qualified S arm, at each class's admitted working point.
+    fn am_spec(binding: [u8; 8], amp: u16, mod_mhz: u32) -> AuxSpec {
+        AuxSpec {
+            streams: vec![StreamDescriptor {
+                model: 1,
+                flags: 1,
+                carrier_mhz: 40_000,
+                carrier_phase_q16: 0,
+                amplitude_q15: amp,
+                mod_mhz,
+                mod_depth_q16: 32_768,
+                mod_phase_q16: 0,
+                start_sample: 0,
+                duration_samples: 0,
+                routing: 0b11,
+                coupling_ref: 0,
+            }],
+            binding,
+        }
+    }
+
+    /// The S1 carrier-gated envelope estimate — ratiometric:
+    /// e = |out|·2^29/(amp·|v|) ≈ env_q15, amplitude cancels to first
+    /// order, so S1's tolerances are TESTABLE at lower amplitudes, not
+    /// assumed (G24-D item 4).
+    fn env_estimate(d: &StreamDescriptor, rate: u32, i: u64) -> Option<i64> {
+        use crate::aux::render::{eval_q14, phase_at, stream_sample};
+        let v = eval_q14(phase_at(d.carrier_phase_q16, d.carrier_mhz, rate, i));
+        if v.abs() < 12288 {
+            return None;
+        }
+        let out = stream_sample(d, rate, i, None);
+        let num = (d.amplitude_q15 as i64) * v.unsigned_abs() as i64;
+        Some((((out.unsigned_abs() as i64) << 29) + num / 2) / num)
+    }
+
+    /// G24-D — the slow-wave delivery gauntlet (corpus-gated:
+    /// `--release --locked g24d_slowwave_delivery -- --ignored --nocapture`).
+    /// The S1 rates {0.75, 0.8, 1.0 Hz} on the qualified 40 Hz gamma
+    /// carrier at each class's ADMITTED working point (depth 0.5, phase 0,
+    /// stereo, full duration). Fidelity = S1's method re-run at the low
+    /// amplitudes; delivery = mix-sideband differential (Hann), added
+    /// energy, crest, onset/offset discontinuity; filter stress = three
+    /// explicitly identified 1-pole numerical playback filters
+    /// (HP 300 Hz small-speaker, HP 30 Hz ×2 subsonic, LP 8 kHz the N22
+    /// degraded-row class) with each response recorded separately from
+    /// the gain-invariant recovered depth (item 7: response ≠ fidelity).
+    #[test]
+    #[ignore] // corpus-gated: --release --locked g24d_slowwave_delivery -- --ignored --nocapture
+    fn g24d_slowwave_delivery() {
+        let classes: &[(&str, &str, &str)] = &[
+            (
+                "classical_piano",
+                "testdata/g24/classical_piano.wav",
+                "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15",
+            ),
+            (
+                "cinematic_calm",
+                "testdata/g24/cinematic_calm.wav",
+                "2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f",
+            ),
+            (
+                "jazz_brass",
+                "testdata/g24/jazz_brass.wav",
+                "015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08",
+            ),
+            (
+                "jazz",
+                "testdata/g24/jazz.wav",
+                "4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48",
+            ),
+            (
+                "electro_funk",
+                "testdata/g24/electro_funk.wav",
+                "63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034",
+            ),
+            (
+                "electronic_loop",
+                "testdata/g24/electronic_loop.wav",
+                "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943",
+            ),
+        ];
+        const FC: f64 = 40.0;
+        const RATES: [u32; 3] = [750, 800, 1000]; // mHz — the S1 frequencies
+
+        // 1-pole numerical filters (the playback stress set). Response
+        // numbers are recorded SEPARATELY from the ratiometric depth.
+        let filter1p = |x: &[f64], fc: f64, hp: bool, rate: u32| -> Vec<f64> {
+            let dt = 1.0 / rate as f64;
+            let rc = 1.0 / (2.0 * std::f64::consts::PI * fc);
+            let mut y = 0f64;
+            let mut xp = x[0];
+            if hp {
+                let a = rc / (rc + dt);
+                x.iter()
+                    .map(|&s| {
+                        let xv = s;
+                        y = a * (y + xv - xp);
+                        xp = xv;
+                        y
+                    })
+                    .collect()
+            } else {
+                let a = dt / (rc + dt);
+                x.iter()
+                    .map(|&s| {
+                        y += a * (s - y);
+                        y
+                    })
+                    .collect()
+            }
+        };
+
+        for (name, path, want_sha) in classes {
+            let data = std::fs::read(path).expect("corpus (run scripts/g24_fetch.sh)");
+            let got = crate::golden::sha256_hex(&data);
+            assert_eq!(&got, *want_sha, "{name}: corpus drifted from the recipe");
+            let binding = {
+                let sha = crate::golden::sha256_for_aux(&data);
+                [
+                    sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+                ]
+            };
+            let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+            drop(data);
+            let count = streams[0].len() as u64;
+            let primary_peak: i64 = streams.iter().map(|c| peak(c)).max().unwrap_or(0);
+            let amp = match admitted_amp(primary_peak) {
+                Some(a) => a,
+                None => {
+                    eprintln!(
+                        "G24D {name}: REFUSED at any amplitude (budget {} from primary peak {primary_peak}; loud-master, per A/B/C)",
+                        crate::aux::mix::MIX_CEILING - primary_peak
+                    );
+                    continue;
+                }
+            };
+
+            for mod_mhz in RATES {
+                let fmod = mod_mhz as f64 / 1000.0;
+                let spec = am_spec(binding, amp, mod_mhz);
+                // frozen grammar conformance (item 9)
+                let wire = spec.write();
+                assert_eq!(wire.len(), 60, "{name} {mod_mhz}: container size");
+                let back = AuxSpec::parse(&wire, Some(&spec.binding)).unwrap();
+                assert_eq!(back, spec, "{name} {mod_mhz}: container roundtrip");
+
+                // ── fidelity: S1's method at the admitted (low) amplitude ──
+                let period = rate as u64 * 1000 / mod_mhz as u64;
+                let d = &spec.streams[0];
+                let mut mids = [0u64; 5];
+                let (mut gmax, mut gmin) = (i64::MIN, i64::MAX);
+                for (p, mid) in mids.iter_mut().enumerate() {
+                    let (mut best_i, mut best_v) = (0u64, i64::MIN);
+                    for i in (p as u64 * period)..((p as u64 + 1) * period) {
+                        if let Some(e) = env_estimate(d, rate, i) {
+                            gmax = gmax.max(e);
+                            gmin = gmin.min(e);
+                            if e > best_v {
+                                best_v = e;
+                                best_i = i;
+                            }
+                        }
+                    }
+                    *mid = best_i;
+                }
+                let depth_s1 = (gmax - gmin) as f64 / 65536.0;
+                let period_meas = (mids[4] - mids[0]) as f64 / 4.0;
+                let freq_err = (period_meas - period as f64).abs() / period as f64 * fmod;
+                let ph = (mids[0] as i64 - period as i64 / 4).rem_euclid(period as i64) as f64;
+                let phase_err = ph.min(period as f64 - ph);
+                assert!(
+                    (period_meas - period as f64).abs() <= 384.0,
+                    "{name} {mod_mhz}: envelope period {period_meas} vs nominal {period}"
+                );
+                assert!(
+                    phase_err <= 256.0,
+                    "{name} {mod_mhz}: first envelope peak {} from period/4",
+                    mids[0] as i64 - period as i64 / 4
+                );
+                assert!(
+                    (depth_s1 - 0.5).abs() <= 0.005,
+                    "{name} {mod_mhz}: recovered depth {depth_s1} vs 0.5"
+                );
+
+                // ── the mix: sideband differential + interference ──
+                let mut mix = streams.clone();
+                let report = mix_into_primary(&spec, rate, count, &mut mix).unwrap();
+                assert_eq!(
+                    report.scale_q16, 65536,
+                    "{name}: admitted amp must apply unscaled"
+                );
+                assert_eq!(report.clamped, 0, "{name}: mix clamped");
+                let mut rs = vec![vec![0i16; count as usize]; 2];
+                render_window(&spec, rate, count, 0, count as usize, &mut rs).unwrap();
+                // stereo behavior (item 6): the identical overlay per channel
+                assert_eq!(rs[0], rs[1], "{name}: stereo overlay must be identical");
+                let add_db = 20.0 * (rms(&rs[0]) / rms(&streams[0])).log10();
+                let crest_music = peak(&streams[0]) as f64 / rms(&streams[0]);
+                let crest_mix = peak(&mix[0]) as f64 / rms(&mix[0]);
+                // onset: carrier sin(0) = 0 with env(0) = 1 ⇒ out(0) = 0
+                assert_eq!(rs[0][0], 0, "{name}: onset discontinuity");
+                assert_eq!(
+                    mix[0][0], streams[0][0],
+                    "{name}: mix must start at the music"
+                );
+                let offset_disc = rs[0][(count - 1) as usize].unsigned_abs() as i64;
+
+                // mix-sideband differential (full-span, Hann — mask-free)
+                let zm = |f: f64| line_hann(&mix[0], f, rate);
+                let zt = |f: f64| line_hann(&streams[0], f, rate);
+                let o = |f: f64| (zm(f).0 - zt(f).0, zm(f).1 - zt(f).1);
+                let depth_mix =
+                    (line_mag(&o(FC + fmod)) + line_mag(&o(FC - fmod))) / line_mag(&o(FC));
+                assert!(
+                    (depth_mix - 0.5).abs() <= 0.005,
+                    "{name} {mod_mhz}: mix-recovered depth {depth_mix} vs 0.5"
+                );
+
+                // ── filter stress (item 7) ──
+                let raw: Vec<f64> = rs[0].iter().map(|&v| v as f64).collect();
+                let hp300 = filter1p(&raw, 300.0, true, rate);
+                let hp30 = filter1p(&filter1p(&raw, 30.0, true, rate), 30.0, true, rate);
+                let lp8k = filter1p(&raw, 8000.0, false, rate);
+                let raw_rms = rms(&rs[0]);
+                let att = |y: &Vec<f64>| -> f64 {
+                    20.0 * ((y.iter().map(|v| v * v).sum::<f64>() / y.len() as f64).sqrt()
+                        / raw_rms)
+                        .log10()
+                };
+                // The 1-pole playback filters shift phase MATERIALLY at
+                // 40 Hz (HP300 leads by ~82° — far below its cutoff it is
+                // nearly a differentiator), so the post-filter envelope is
+                // recovered by a COMPLEX I/Q lock-in at the reference
+                // carrier (2-pole LP at 10 Hz): |I+jQ| is phase-shift-
+                // immune, keeping response and fidelity separated.
+                let lockin = |y: &[f64]| -> f64 {
+                    let dt = 1.0 / rate as f64;
+                    let rc = 1.0 / (2.0 * std::f64::consts::PI * 10.0);
+                    let a = dt / (rc + dt); // LP form (the HP alpha ≈1 would pass the doubled carrier straight through)
+                    let (mut i1, mut i2, mut q1, mut q2) = (0f64, 0f64, 0f64, 0f64);
+                    let (mut emax, mut emin) = (f64::MIN, f64::MAX);
+                    for pass in 0..2 {
+                        // two-pass: pass 0 settles the IIR state (the render
+                        // STARTS at y[0] = 0, so a from-zero state puts E = 0
+                        // into emin and pins the ratio at 1.0 forever); pass
+                        // 1 collects from the settled state.
+                        for (n, &s) in y.iter().enumerate() {
+                            let th = 2.0 * std::f64::consts::PI * FC * n as f64 / rate as f64;
+                            i1 += a * (s * th.cos() - i1);
+                            i2 += a * (i1 - i2);
+                            q1 += a * (s * th.sin() - q1);
+                            q2 += a * (q1 - q2);
+                            if pass == 1 {
+                                let e = 2.0 * (i2 * i2 + q2 * q2).sqrt();
+                                emax = emax.max(e);
+                                emin = emin.min(e);
+                            }
+                        }
+                    }
+                    (emax - emin) / (emax + emin)
+                };
+                let depth_pre_ratio = lockin(&raw);
+                let dr300 = lockin(&hp300);
+                let dr30 = lockin(&hp30);
+                let dr8k = lockin(&lp8k);
+                eprintln!(
+                    "G24D {name} {fmod} Hz: freq_err {freq_err:.5} Hz, depth {depth_s1:.4} \
+                     (nom 0.5; mix-hann {depth_mix:.4}), phase_err {phase_err:.0} smp | \
+                     add {add_db:+.1} dB, crest {crest_music:.2}→{crest_mix:.2}, \
+                     offset-disc {offset_disc} PCM | HP300 {:.1} dB dr {dr300:.4} | \
+                     HP30x2 {:.1} dB dr {dr30:.4} | LP8k {:.1} dB dr {dr8k:.4}",
+                    att(&hp300),
+                    att(&hp30),
+                    att(&lp8k),
+                );
+                for (label, v) in [("HP300", dr300), ("HP30x2", dr30), ("LP8k", dr8k)] {
+                    assert!(
+                        (v - depth_pre_ratio).abs() <= 0.02,
+                        "{name} {mod_mhz}: {label} depth ratio {v:.5} vs unfiltered {depth_pre_ratio:.5}"
+                    );
+                }
+
+                // ── seek + block-boundary continuity (item 5) ──
+                let off = 4096 * 3;
+                let mut w = vec![vec![0i16; 4096]; 2];
+                render_window(&spec, rate, count, off as u64, 4096, &mut w).unwrap();
+                assert_eq!(
+                    w,
+                    vec![
+                        rs[0][off..off + 4096].to_vec(),
+                        rs[1][off..off + 4096].to_vec()
+                    ],
+                    "{name} {mod_mhz}: block-boundary seek diverged"
+                );
+
+                // S0 control at this amplitude: no slow modulation may leak
+                let s0 = StreamDescriptor {
+                    model: 0,
+                    flags: 1,
+                    carrier_mhz: 40_000,
+                    carrier_phase_q16: 0,
+                    amplitude_q15: amp,
+                    mod_mhz: 0,
+                    mod_depth_q16: 0,
+                    mod_phase_q16: 0,
+                    start_sample: 0,
+                    duration_samples: 0,
+                    routing: 0b11,
+                    coupling_ref: 0,
+                };
+                let (mut smax, mut smin) = (i64::MIN, i64::MAX);
+                for i in 24000..count {
+                    if let Some(e) = env_estimate(&s0, rate, i) {
+                        smax = smax.max(e);
+                        smin = smin.min(e);
+                    }
+                }
+                let s0_span = (smax - smin) as f64 / 65536.0;
+                assert!(
+                    s0_span <= 0.005,
+                    "{name} {mod_mhz}: S0 control leaked {s0_span} depth"
+                );
+            }
+        }
+    }
+
     // ── G24-C arm builders (all static descriptors in the FROZEN 60/98-B
     // grammar; coupling costs zero descriptor bytes — 38 B either way) ──
 
