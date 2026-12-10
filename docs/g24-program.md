@@ -59,10 +59,13 @@ gitignored under `testdata/g24/`). Provenance per class:
 | jazz | OpenGameArt `Jazz.wav` (Pro Sensory) | CC0 (attribution appreciated) | `4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48` |
 | electro_funk | OpenGameArt `Of Far Different Nature - Funky House (CC0).wav` | CC0 | `63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034` |
 | electronic_loop | OpenGameArt `160bpm_electronic_loop.wav` (RUOK), 16-bit stereo **96 kHz** | CC0 | `c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943` |
+| jazz_brass | OpenGameArt `jazznbrass loop.wav` (Emma_MA, 90s-console-style), 16-bit stereo 44.1k — added for G24-B | CC0 | `015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08` |
+| cinematic_calm | OpenGameArt `cinematic-calm.wav` (Wolfgang_, "At Home - Orchestral"), 16-bit stereo 44.1k — added for G24-B | CC0 | `2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f` |
 
 **G24-A format finding (recorded):** most OpenGameArt/Commons music "WAV"
 masters are IEEE-float (format 3) — `synth_3.wav`, `void_estate.wav`, and
-the 64 MB Boston Pops 1954 recording all probed float. The engine is
+the 64 MB Boston Pops 1954 recording all probed float — or 24-bit
+(`ruins_of_an_ancient_culture_.wav`, `singularity_calm.wav`). The engine is
 16-bit PCM only and acquired originals are NEVER converted (the g12
 preservation rule). 16-bit-PCM masters are the scarce corpus resource:
 each find is hash-locked into the recipe; a vocal class and more genres
@@ -95,9 +98,67 @@ baseline the next gates must beat, by measuring what a quieter or
 slower-modulated overlay costs against musical interference. No
 sleep-physiology claim attaches to any of this.
 
+## G24-B — fixed vs phase-aware 40 Hz gamma (closed 2026-12-09)
+
+Instrument: `src/g24.rs::g24b_fixed_vs_phase_aware`. Both arms are static
+descriptors in the FROZEN grammar — identical carrier, theta rate, depth;
+the amplitude is each class's **admitted working point** (the largest
+amplitude whose stream peak `floor(1.5·A) + 4` fits the ceiling minus the
+class's own dual-channel peak), so the headroom policy applies at scale
+65536 and A's full-scale refusals are not the confound. The aware arm
+selects `carrier_phase_q16 = φ* = arg(M40) + π` — anti-coherent to the
+music's own 40 Hz line, the coherent-sum minimum. Measurements come from
+EXACT line subtraction (`z(mixed) − z(music)`: additive signals have
+additive lines, so masking cannot bias the overlay's recovered lines).
+
+Receipts (line magnitudes are DFT units; d = recovered depth; ΔdB = the
+mixed 40 Hz line, aware vs fixed):
+
+| class | amp (of FS) | music40 vs ov40 | mixed40 fixed / aware | ΔdB | d fixed / aware | φ* |
+|---|---|---|---|---|---|---|
+| classical_piano | 19% | 6.26e6 / 2.159e9 (0.29%) | 2.165e9 / 2.159e9 | −0.02 | 0.5031 / 0.5031 | 1.379 rad |
+| cinematic_calm | 42% | 4.62e4 / 2.231e10 (0.0002%) | 2.231e10 / 2.231e10 | +0.00 | 0.5013 / 0.5013 | 4.113 rad |
+| jazz_brass | 13% | 1.74e6 / 2.543e9 (0.07%) | 2.541e9 / 2.543e9 | +0.01 | 0.5017 / 0.5015 | 4.787 rad |
+| jazz | — | REFUSED at any amplitude (budget −655) | — | — | — | — |
+| electro_funk | — | REFUSED at any amplitude (budget −651) | — | — | — | — |
+| electronic_loop | — | REFUSED at any amplitude (budget −656) | — | — | — | — |
+
+Findings (all three evidence classes):
+
+1. **The honest negative, and it is decisive:** the music's own 40 Hz
+   lines are 0.0002–0.29% of the overlay's carrier line on this corpus, so
+   best-case carrier-phase cancellation is bounded by those fractions —
+   the measured interference deltas are −0.02…+0.01 dB. Static carrier
+   phase is measurement-equivalent to fixed phase for interference: there
+   is nothing at exactly 40 Hz for the phase to hide from.
+2. **Depth recovery is exact and phase-independent**: 0.5013–0.5031 across
+   arms and working points (the drift from declared 0.5 grows at small
+   amplitudes — the Q14-LUT quantization scales with the amplitude floor;
+   0.6% at 19% FS vs S1's 7e-5 at 50% FS). The representation's fidelity
+   does not depend on the phase choice.
+3. **The selected phase IS recoverable from the delivered mix**: the
+   differential carrier phase equals φ* within tolerance on every measured
+   class — a static phase written into the descriptor is delivered exactly.
+4. **New recorded renderer property**: the frozen renderer's realized
+   waveform wobbles ~7e-4…9e-4 relative per initial phase (u48 accumulator
+   + Q14-LUT truncation patterns are phase-dependent). Sideband magnitudes
+   therefore move at that floor when the phase changes — barred at 1%.
+5. **The carrier line is the WRONG lever**: the AM sidebands (±5.859 Hz at
+   0.25×carrier each — half the overlay's delivered line energy, and the
+   part that carries the modulation) are untouched by any carrier-phase
+   choice by construction. The interference levers are
+   amplitude/depth/carrier-frequency (static) and envelope structure
+   (G24-C coupling, G24-F adaptive).
+
+**Verdict: CLOSED — no phase selector is worth a knob in the CLI on this
+evidence.** G24-C (independent vs theta-coupled gamma) starts from finding
+5: coupling changes the envelope structure, which is where measurable
+interference difference can actually exist.
+
 ## Handoff
 
-G24-B starts from these rows: fixed vs phase-aware gamma on the classes
-the policy admits (or at reduced declared amplitude), with depth/phase and
-spectral receipts. Long-duration streaming (the earlier G24-H sketch)
-folds into G24-E's playback matrix.
+G24-C starts from the B findings: independent vs theta-coupled gamma on
+the admitted classes (the coupling machinery the grammar already carries:
+the 98-byte dual descriptor), measuring envelope-structure fingerprints
+and interference against B's ≈0 dB static carrier baseline. Long-duration
+streaming (the earlier G24-H sketch) folds into G24-E's playback matrix.

@@ -53,6 +53,16 @@ fetch electro_funk.wav \
 fetch electronic_loop.wav \
   "https://opengameart.org/sites/default/files/160bpm_electronic_loop.wav" \
   "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943"
+# OpenGameArt (CC0, Emma_MA): jazz n' brass loop (90s-console-style),
+# 16-bit stereo 44.1k
+fetch jazz_brass.wav \
+  "https://opengameart.org/sites/default/files/jazznbrass%20loop.wav" \
+  "015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08"
+# OpenGameArt (CC0, Wolfgang_, "At Home - Orchestral"): calm cinematic
+# orchestral piece, 16-bit stereo 44.1k
+fetch cinematic_calm.wav \
+  "https://opengameart.org/sites/default/files/cinematic-calm.wav" \
+  "2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f"
 
 file testdata/g24/*.wav
-echo "G24 corpus verified: 4 classes, hash-locked."
+echo "G24 corpus verified: 6 classes, hash-locked."
