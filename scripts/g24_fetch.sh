@@ -34,6 +34,17 @@ fetch() {
 fetch classical_piano.wav \
   "https://commons.wikimedia.org/wiki/Special:FilePath/Emotional_piano.wav" \
   "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15"
+# Wikimedia Commons (CC0, uploader Daniel William Lawrence): two FULL
+# instrumental albums as the G24-F independent evaluation holdouts —
+# never used in A-E; 16-bit PCM stereo 48 kHz. Provenance pages:
+#   A: https://commons.wikimedia.org/wiki/File:A_Land_of_Corn_and_Wine_-_Daniel_William_Lawrence_-_Archival,_Instrumental_Blues_and_Folk_Music_Recording.wav
+#   B: https://commons.wikimedia.org/wiki/File:Blessed_is_the_Wood_-_Full_Album_-_Daniel_William_Lawrence_-_Instrumental_Americana,_Blues,_Folk.wav
+fetch g24f_holdout_a.wav \
+  "https://commons.wikimedia.org/wiki/Special:FilePath/A%20Land%20of%20Corn%20and%20Wine%20-%20Daniel%20William%20Lawrence%20-%20Archival%2C%20Instrumental%20Blues%20and%20Folk%20Music%20Recording.wav" \
+  "39512f9f0ad63f63a10b2a2ee3a3e82edcb03b4fec00bcb84469bd6fa7875b99"
+fetch g24f_holdout_b.wav \
+  "https://commons.wikimedia.org/wiki/Special:FilePath/Blessed%20is%20the%20Wood%20-%20Full%20Album%20-%20Daniel%20William%20Lawrence%20-%20Instrumental%20Americana%2C%20Blues%2C%20Folk.wav" \
+  "56292c2eb2bb27d1c6106d8fd377399640de83bb5aede7ad4134445bb7772f15"
 # OpenGameArt (CC0, uploader Pro Sensory): jazz instrumental,
 # 16-bit stereo 44.1k
 fetch jazz.wav \

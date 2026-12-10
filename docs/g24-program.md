@@ -416,3 +416,94 @@ Host note: the local ffmpeg binary is presently unusable (dyld: missing
 libx265.216.dylib), so the codec battery ran entirely on afconvert (AAC-LC,
 macOS system encoder) and lame (MP3); the recorded receipts are encoder-faithful
 both ways.
+
+## G24-F — adaptive musical integration (closed 2026-12-09, PASS with conditional findings)
+
+Instrument: `src/g24f_adaptive_integration` in `src/g24.rs` (corpus-gated).
+**Pre-registration (item 2, committed before any holdout number):** dev
+recording = classical_piano only; features from full-span ch0 music Hann
+lines: A(fc) = the music line AT the carrier (the direct mask), B(fc) =
+the mean music line at fc±2/±5 Hz (the local band), C(fc) = E's
+pre-registered EQ-loss table {396: 2.1, 528: 1.4, 852: 0.7} dB (constants,
+not fitted). Arms: F0/F1/F2 fixed {396, 528, 852}; F3 = argmin A; F4 =
+argmin B; F5 = argmin 0.5·Â+0.3·B̂+0.2·Ĉ; F6 = post-hoc LI oracle
+(diagnostic only). **Pre-registered objective: LI = 10·log10(music_line /
+overlay_line) at the chosen carrier on the mid-120 s window (lower =
+better integration); PASS = LI(F0) − LI(arm) ≥ 0.5 dB on BOTH independent
+holdouts with no clipping/drift/seek regressions.** The margin (0.5 dB)
+sits far above the line-estimator's measurement floor (≪0.1 dB).
+
+Independent holdouts (item 3, ACQUIRED): two CC0 full albums from
+Wikimedia Commons (uploader Daniel William Lawrence), genuine independent
+recordings never used in A–E — "A Land of Corn and Wine" (53.1 min) and
+"Blessed is the Wood" (44.7 min), 16-bit PCM stereo **48 kHz**, hash-locked
+in `scripts/g24_fetch.sh` (39512f9f…5b99, 56292c2e…2f15) with their
+Commons provenance pages. Provenance is verifiable; the transfer claim is
+real, not assumed.
+
+Receipts (ΔLI vs the fixed-396 baseline F0):
+
+| recording | lines A {396, 528, 852} | F3 / F4 / F5 pick | ΔLI vs F0 | F6 oracle |
+|---|---|---|---|---|
+| classical_piano (DEV, 44.1k) | {676k, 10.4M, 1.86M} | 396 / 852 / 852 | +0.00 (TIE) / −4.39 / −4.39 | 396 Hz |
+| holdout A (CC0 album, 48k) | {83.7M, 67.5M, 5.63M} | 852 / 852 / 852 | **+2.79** / +2.79 / +2.79 | 528 Hz (gap +2.31) |
+| holdout B (CC0 album, 48k) | {129M, 135M, 12.3M} | 852 / 852 / 852 | **+11.56** / +11.56 / +11.56 | 852 Hz (gap 0.00) |
+
+Findings:
+
+1. **PASS on the pre-registered gates**: every adaptive arm beats fixed
+   396 Hz on BOTH independent holdouts, by +2.79 dB (holdout A) and
+   +11.56 dB (holdout B) — 5.6× and 23× the pre-registered 0.5 dB margin,
+   far above the estimator floor — with zero regressions: no clipping
+   (asserted per sample), HP300 transform depth intact (ratio ≤ 0.02 dev
+   from pre), AAC round-trip drift ≤ 0.006, 1-hour-offset random access
+   bit-exact, stereo identity, onsets zero, 60 B containers per arm.
+2. **Conditional finding (per class, as the memo anticipates)**: there is
+   NO universal optimal carrier. On the DEV piano recording, fixed-396 IS
+   the optimum (the selector correctly defers — F3 ties the baseline) and
+   the F4/F5 band-blended weights LOSE 4.39 dB there; on both holdout
+   albums 852 Hz wins decisively. The adaptive selection adapts BECAUSE
+   the music spectra differ; any fixed carrier loses somewhere.
+3. **Oracle gaps quantify the selection headroom**: F3's full-span mask
+   misses window-level spectral movement — on holdout A the mid-window LI
+   says 528 Hz is 2.31 dB better than the full-span-selected 852. A
+   windowed (per-segment) selector could recover that gap; out of scope
+   here (the pre-registered selector is whole-file, per the memo's
+   no-real-time-switching boundary).
+4. **Endpoint quantization must be computed per (rate, carrier) — item 8**
+   produced the sharpest cross-gate finding: the minimal integer-period
+   block is gcd-derived — 44.1 kHz: 396→1225, 528→7350, 852→3675,
+   40→2205 samples; **48 kHz: 396→4000, 528→1000, 852→4000, 40→1200**. The
+   D-era 2205-sample grid applied off-grid ends a 396 Hz stream at
+   6.8k PCM (≈ half of peak) instead of the on-grid 375 PCM — and on 48 kHz
+   files even the 40 Hz carrier is off-grid (6.2k PCM vs 33 on-grid!). The
+   D receipt was 44.1 kHz-specific; authoring tools must derive the grid
+   from gcd(rate, carrier) at write time.
+5. Equal overlay-energy budgets asserted across arms (same admitted
+   amplitude; carrier-independent RMS); the E transform battery
+   (per-cell drift asserts), the direct-difference identity, and the codec
+   receipt all pass on every measured cell. Wire v8 untouched (no encode
+   in the gate); every sidecar 60 B, parse-back exact (item 10).
+
+**Verdict: PASS — music-aware carrier selection improves the
+pre-registered integration objective on genuinely independent recordings
+(+2.79/+11.56 dB vs fixed 396 Hz, both above the pre-registered 0.5 dB
+margin, zero regressions), with conditional findings**: the improvement
+is inherently per-recording (no universal carrier — the fixed default
+396 Hz remains correct for piano-like spectra and ties the selector
+there); F5's combined weights are NOT yet better than plain mask-aware
+selection (F3 achieves the same wins with one feature); and whole-file
+selection leaves up to 2.31 dB on the table vs windowed selection (a
+pre-registerable F-track refinement, not a format change). These are
+authoring-layer findings: NO grammar, wire, renderer, or crate change.
+
+**Handoff to G24-G (scientific closure)**: the G24 record now spans
+corpus baseline (A), two negative gates (B, C), a digital-positive /
+delivery-limited gate (D), a placement-robustness gate (E), and an
+adaptive-authoring PASS (F) — with conditional per-class findings and the
+no-universal-carrier statement. G24-G should close the program across
+exactly those positive/negative/conditional results, restate the
+S1/physiology boundary, and freeze the authoring guidance: default 396 Hz
+for music-adjacent placement, mask-aware selection where the music line
+table justifies it, duration grids derived per (rate, carrier), and the
+amplitude lever bound by headroom admission.

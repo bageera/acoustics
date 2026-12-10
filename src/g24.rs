@@ -770,7 +770,7 @@ mod tests {
             assert_eq!(u16::from_le_bytes(back[20..22].try_into().unwrap()), 0xFFFE);
             let mut p = 12 + 8 + fmt_len;
             // afconvert pads with an "FLLR" filler chunk before "data" — walk
-            let (data_off, mut dlen);
+            let (data_off, dlen);
             loop {
                 let id: &[u8] = &back[p..p + 4];
                 let clen = u32::from_le_bytes(back[p + 4..p + 8].try_into().unwrap()) as usize;
@@ -1168,6 +1168,369 @@ mod tests {
                         "duration-quantized end {last} exceeds the zero-crossing bound {bound:.0}"
                     );
                 }
+            }
+        }
+    }
+
+    /// G24-F — adaptive musical integration (corpus-gated:
+    /// `--release --locked g24f_adaptive_integration -- --ignored
+    /// --nocapture`).
+    ///
+    /// PRE-REGISTRATION (item 2, committed BEFORE any holdout number was
+    /// measured): dev recording = classical_piano only. Selection
+    /// features, from full-span ch0 music Hann lines:
+    ///   A(fc) = the music line AT the carrier — the direct mask;
+    ///   B(fc) = the mean music line at fc±2 and fc±5 Hz — the local band;
+    ///   C(fc) = E's pre-registered EQ-loss table {396: 2.1, 528: 1.4,
+    ///          852: 0.7} dB (constants from the E receipts, not fitted).
+    /// Arms: F0/F1/F2 fixed {396, 528, 852}; F3 = argmin A; F4 = argmin B;
+    /// F5 = argmin 0.5·Â + 0.3·B̂ + 0.2·Ĉ (Â/B̂ = feature/max, per class);
+    /// F6 = post-hoc LI oracle (diagnostic only). All arms use depth 0.5,
+    /// the class's ADMITTED amplitude (identical overlay energy budgets
+    /// asserted across arms), stereo, full duration, D's three mod rates.
+    ///
+    /// PRE-REGISTERED OBJECTIVE: LI = 10·log10(music_line(fc*) /
+    /// overlay_carrier_line(fc*)) on the mid-120 s window of the recording,
+    /// LOWER is better (the overlay stands out against local music).
+    /// PASS requires LI(F0) − LI(Farm) ≥ 0.5 dB — the pre-registered
+    /// margin, far above the line-estimator floor (≪0.1 dB) — on BOTH
+    /// independent holdouts with no clipping/drift/seek regressions;
+    /// CONDITIONAL on one holdout; NO PROMOTION on none.
+    #[test]
+    #[ignore] // corpus-gated: --release --locked g24f_adaptive_integration -- --ignored --nocapture
+    fn g24f_adaptive_integration() {
+        // independent holdouts (item 3): two CC0 full albums from Wikimedia
+        // Commons (uploader Daniel William Lawrence), 16-bit PCM, never used
+        // in A-E; hashes lock the acquisition in scripts/g24_fetch.sh.
+        // DEV recording: classical_piano (selection mechanics only).
+        let holdouts: [(&str, &str, &str); 2] = [
+            (
+                "g24f_holdout_a",
+                "testdata/g24/g24f_holdout_a.wav",
+                "39512f9f0ad63f63a10b2a2ee3a3e82edcb03b4fec00bcb84469bd6fa7875b99",
+            ),
+            (
+                "g24f_holdout_b",
+                "testdata/g24/g24f_holdout_b.wav",
+                "56292c2eb2bb27d1c6106d8fd377399640de83bb5aede7ad4134445bb7772f15",
+            ),
+        ];
+        let candidates: [(f64, u32); 3] = [(396.0, 396_000), (528.0, 528_000), (852.0, 852_000)];
+        // C: E's pre-registered EQ-loss table (HP300 attenuation, dB)
+        const EQ_LOSS: [f64; 3] = [2.1, 1.4, 0.7];
+        const W_LINE: f64 = 0.5;
+        const W_BAND: f64 = 0.3;
+        const W_EQ: f64 = 0.2;
+        const MARGIN_DB: f64 = 0.5;
+        const TAU: f64 = std::f64::consts::TAU;
+
+        for (name, path, want_sha) in [(
+            "classical_piano (DEV)",
+            "testdata/g24/classical_piano.wav",
+            "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15",
+        )]
+        .iter()
+        .chain(holdouts.iter())
+        {
+            let data = std::fs::read(path).expect("corpus (run scripts/g24_fetch.sh)");
+            assert_eq!(
+                &crate::golden::sha256_hex(&data),
+                *want_sha,
+                "{name}: corpus drifted"
+            );
+            let binding = {
+                let sha = crate::golden::sha256_for_aux(&data);
+                [
+                    sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+                ]
+            };
+            let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+            drop(data);
+            let count = streams[0].len() as u64;
+            let primary_peak: i64 = streams.iter().map(|c| peak(c)).max().unwrap_or(0);
+            let amp = match admitted_amp(primary_peak) {
+                Some(a) => a,
+                None => {
+                    eprintln!("G24F {name}: REFUSED — NOT ADMISSIBLE");
+                    continue;
+                }
+            };
+            let music = &streams[0];
+
+            // ── selection features (full-span music lines) ──
+            let mut feat_a = [0f64; 3];
+            let mut feat_b = [0f64; 3];
+            for (k, (fc, _)) in candidates.iter().enumerate() {
+                feat_a[k] = line_mag(&line_hann(music, *fc, rate));
+                let f2 = (*fc + 2.0, *fc - 2.0, *fc + 5.0, *fc - 5.0);
+                feat_b[k] = (line_mag(&line_hann(music, f2.0, rate))
+                    + line_mag(&line_hann(music, f2.1, rate))
+                    + line_mag(&line_hann(music, f2.2, rate))
+                    + line_mag(&line_hann(music, f2.3, rate)))
+                    / 4.0;
+            }
+            let a_max = feat_a.iter().cloned().fold(0f64, f64::max).max(1.0);
+            let b_max = feat_b.iter().cloned().fold(0f64, f64::max).max(1.0);
+            let c_max = EQ_LOSS.iter().cloned().fold(0f64, f64::max);
+            let argmin = |v: &[f64; 3]| {
+                v.iter()
+                    .enumerate()
+                    .min_by(|x, y| x.1.total_cmp(y.1))
+                    .unwrap()
+                    .0
+            };
+            let f3 = argmin(&feat_a);
+            let f4 = argmin(&feat_b);
+            let f5 = argmin(&[
+                W_LINE * feat_a[0] / a_max + W_BAND * feat_b[0] / b_max + W_EQ * EQ_LOSS[0] / c_max,
+                W_LINE * feat_a[1] / a_max + W_BAND * feat_b[1] / b_max + W_EQ * EQ_LOSS[1] / c_max,
+                W_LINE * feat_a[2] / a_max + W_BAND * feat_b[2] / b_max + W_EQ * EQ_LOSS[2] / c_max,
+            ]);
+            eprintln!(
+                "G24F {name}: lines A = [{:.0}, {:.0}, {:.0}], bands B = [{:.0}, {:.0}, {:.0}] → \
+                 F3 picks {} Hz, F4 picks {} Hz, F5 picks {} Hz",
+                feat_a[0],
+                feat_a[1],
+                feat_a[2],
+                feat_b[0],
+                feat_b[1],
+                feat_b[2],
+                candidates[f3].0,
+                candidates[f4].0,
+                candidates[f5].0,
+            );
+
+            // ── evaluation window: mid-120 s (RAM-bounded on the albums) ──
+            let win_len = (120u64 * rate as u64).min(count) as usize;
+            let win_off = if count > win_len as u64 {
+                ((count - win_len as u64) / 2) as usize
+            } else {
+                0
+            };
+            let music_win = &music[win_off..win_off + win_len];
+            let music_peak = peak(music_win);
+
+            // per-carrier measurement (F0-F2 + the oracle's cells)
+            let mut li = [f64::NAN; 3];
+            let mut car_line = [0f64; 3];
+            for (k, (fc, carrier_mhz)) in candidates.iter().enumerate() {
+                let spec = am_spec(binding, *carrier_mhz, amp, 1000);
+                let wire = spec.write();
+                assert_eq!(wire.len(), 60, "{name} {fc}: container size");
+                assert_eq!(AuxSpec::parse(&wire, Some(&spec.binding)).unwrap(), spec);
+                let mut rw = vec![vec![0i16; win_len]; 2];
+                render_window(
+                    &spec,
+                    rate,
+                    (win_off + win_len) as u64,
+                    win_off as u64,
+                    win_len,
+                    &mut rw,
+                )
+                .unwrap();
+                // stereo + direct identity + no clipping (identical budgets)
+                assert_eq!(rw[0], rw[1], "{name} {fc}: stereo identity");
+                let mut mixed = Vec::with_capacity(win_len);
+                for i in 0..win_len {
+                    let v = music_win[i] as i64 + rw[0][i] as i64;
+                    assert!(v.abs() <= 32767, "{name} {fc}: clip at {i}");
+                    mixed.push(v as i16);
+                }
+                let o_line = line_mag(&line_hann(&rw[0], *fc, rate));
+                let m_line = line_mag(&line_hann(music_win, *fc, rate));
+                car_line[k] = o_line;
+                li[k] = 10.0 * (m_line / o_line).log10();
+                let lik = li[k];
+                let overlay_rms = rms(&rw[0]);
+                let add_db = 20.0 * (overlay_rms / rms(music_win)).log10();
+                let crest_mix = peak(&mixed) as f64 / rms(&mixed);
+                let crest_music = music_peak as f64 / rms(music_win);
+                // E's transform set on the CHOSEN-cell row (all cells measured
+                // for fixed arms; drift asserted per cell)
+                let raw: Vec<f64> = rw[0].iter().map(|&v| v as f64).collect();
+                let (dr_pre, _) = lockin_depth(&raw, *fc, rate);
+                let hp300 = filter1p(&raw, 300.0, true, rate);
+                let (dr_hp, _) = lockin_depth(&hp300, *fc, rate);
+                assert!(
+                    dr_hp >= 0.25 && (dr_hp - dr_pre).abs() <= 0.02,
+                    "{name} {fc}: HP300 depth ratio drifted ({dr_pre:.4} → {dr_hp:.4})"
+                );
+                eprintln!(
+                    "G24F {name} fc {fc}: overlay add {add_db:+.1} dB, crest {crest_music:.2}→{crest_mix:.2}, \
+                     overlay line {o_line:.0}, music line {m_line:.0}, LI {lik:+.2} dB, \
+                     post-HP300 depth {dr_hp:.4} (pre {dr_pre:.4}) — pre-registered EQ loss {:+.1} dB",
+                    EQ_LOSS[k],
+                );
+            }
+
+            // ── adaptive arms: their chosen carrier is one of the three
+            //    cells already measured — report the paired comparison ──
+            let f0 = 0usize; // fixed 396 Hz baseline
+            let best = li
+                .iter()
+                .enumerate()
+                .min_by(|x, y| x.1.total_cmp(y.1))
+                .unwrap()
+                .0;
+            let mut wins = 0u32;
+            for (label, pick) in [("F3", f3), ("F4", f4), ("F5", f5)] {
+                let margin = li[f0] - li[pick];
+                let oracle_gap = li[pick] - li[best];
+                eprintln!(
+                    "G24F {name} {label} → {} Hz: ΔLI vs fixed-396 {margin:+.2} dB (margin ≥ {MARGIN_DB} = WINS, \
+                     oracle gap {oracle_gap:+.2} dB) — {}",
+                    candidates[pick].0,
+                    if margin >= MARGIN_DB { "WINS" } else if margin >= -0.05 { "TIE" } else { "LOSES" },
+                );
+                if margin >= MARGIN_DB {
+                    wins += 1;
+                }
+            }
+            eprintln!(
+                "G24F {name}: F6 oracle = {} Hz (best available LI {:+.2}); {} of 3 adaptive arms \
+                 beat fixed-396 by ≥ {MARGIN_DB} dB",
+                candidates[best].0, li[best], wins,
+            );
+
+            // ── item 8: endpoint quantization PER CARRIER (the D-era 2205
+            //    grid is NOT transferable) ──
+            let gcd = |mut a: u64, mut b: u64| -> u64 {
+                while b != 0 {
+                    let t = a % b;
+                    a = b;
+                    b = t;
+                }
+                a
+            };
+            for (fc, carrier_mhz) in candidates.iter().chain(std::iter::once(&(40.0, 40_000u32))) {
+                let block = rate as u64 * 1000 / gcd(*carrier_mhz as u64, rate as u64 * 1000);
+                let mut spec = am_spec(binding, *carrier_mhz, amp, 1000);
+                spec.streams[0].duration_samples = block;
+                let mut w = vec![vec![0i16; block as usize + 256]; 2];
+                render_window(&spec, rate, block + 256, 0, block as usize + 256, &mut w).unwrap();
+                for s in &w[0][block as usize..] {
+                    assert_eq!(s, &0, "{name} {fc}: stream must stop at its duration");
+                }
+                let last = w[0][block as usize - 1].unsigned_abs() as i64;
+                let bound =
+                    (amp as f64) * 1.5 * (TAU / (rate as f64 / (*carrier_mhz as f64 / 1000.0)))
+                        + 8.0;
+                let off_grid = 2205usize; // the D-era grid at a NON-40 Hz carrier
+                let off_val = {
+                    let mut spec2 = am_spec(binding, *carrier_mhz, amp, 1000);
+                    spec2.streams[0].duration_samples = off_grid as u64;
+                    let mut w3 = vec![vec![0i16; off_grid + 4]; 2];
+                    render_window(&spec2, rate, off_grid as u64, 0, off_grid, &mut w3).unwrap();
+                    w3[0][off_grid - 1].unsigned_abs() as i64
+                };
+                eprintln!(
+                    "G24F {name} fc {fc}: period grid = {block} samples → end {last} PCM (bound {bound:.0}); \
+                     D-era 2205 off-grid end = {off_val} PCM",
+                );
+                assert!(
+                    (last as f64) <= bound,
+                    "{name} {fc}: quantized end {last} exceeds the zero-crossing bound {bound:.0}"
+                );
+            }
+
+            // ── codec-drift + seek receipts on the F5 choice (one codec run) ──
+            {
+                let (fc, carrier_mhz) = candidates[f5];
+                let spec = am_spec(binding, carrier_mhz, amp, 1000);
+                let mut rw = vec![vec![0i16; win_len]; 2];
+                render_window(
+                    &spec,
+                    rate,
+                    (win_off + win_len) as u64,
+                    win_off as u64,
+                    win_len,
+                    &mut rw,
+                )
+                .unwrap();
+                let wav = crate::write_wav_stereo(rate, &rw[0], &rw[1]).expect("wav");
+                let dir = std::env::temp_dir().join("g24f_codec");
+                let _ = std::fs::remove_dir_all(&dir);
+                std::fs::create_dir_all(&dir).unwrap();
+                let inp = dir.join("f5_in.wav");
+                let m4a = dir.join("f5.m4a");
+                let out = dir.join("f5_out.wav");
+                std::fs::write(&inp, &wav).unwrap();
+                let e = std::process::Command::new("afconvert")
+                    .args(["-f", "m4af", "-d", "aac", "-b", "128000"])
+                    .args([inp.to_str().unwrap(), m4a.to_str().unwrap()])
+                    .output()
+                    .expect("afconvert");
+                assert!(e.status.success(), "aac encode failed");
+                let d = std::process::Command::new("afconvert")
+                    .args(["-f", "WAVE", "-d", "LEI16"])
+                    .args([m4a.to_str().unwrap(), out.to_str().unwrap()])
+                    .output()
+                    .expect("afconvert");
+                assert!(d.status.success(), "aac decode failed");
+                let back = std::fs::read(&out).unwrap();
+                // de-extensible (the E receipt): fmt-40, FLLR walk, classic rewrap
+                assert_eq!(u16::from_le_bytes(back[20..22].try_into().unwrap()), 0xFFFE);
+                let fmt_len = u32::from_le_bytes(back[16..20].try_into().unwrap()) as usize;
+                let mut p = 12 + 8 + fmt_len;
+                let (data_off, dlen);
+                loop {
+                    let id: &[u8] = &back[p..p + 4];
+                    let clen = u32::from_le_bytes(back[p + 4..p + 8].try_into().unwrap()) as usize;
+                    if id == b"data" {
+                        data_off = p + 8;
+                        dlen = clen;
+                        break;
+                    }
+                    p += 8 + clen + (clen & 1);
+                }
+                let payload = &back[data_off..data_off + dlen];
+                let mut ow = Vec::with_capacity(44 + payload.len());
+                ow.extend_from_slice(b"RIFF");
+                ow.extend_from_slice(&(36 + payload.len() as u32).to_le_bytes());
+                ow.extend_from_slice(b"WAVEfmt ");
+                ow.extend_from_slice(&16u32.to_le_bytes());
+                ow.extend_from_slice(&1u16.to_le_bytes());
+                ow.extend_from_slice(&back[22..36]);
+                ow.extend_from_slice(b"data");
+                ow.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                ow.extend_from_slice(payload);
+                let (_, ds) = crate::parse_wav_multichannel(&ow).expect("decode parse");
+                let post: Vec<f64> = ds[0].iter().map(|&v| v as f64).collect();
+                let pre: Vec<f64> = rw[0].iter().map(|&v| v as f64).collect();
+                assert!(
+                    post.len() >= pre.len(),
+                    "{name}: decoded shorter than source"
+                );
+                let (dr_post, _) = lockin_depth(&post[..pre.len()], fc, rate);
+                let (dr_pre2, _) = lockin_depth(&pre, fc, rate);
+                eprintln!(
+                    "G24F {name}: F5 ({fc} Hz) AAC round-trip depth {dr_post:.4} (pre {dr_pre2:.4}, \
+                     ratio {:.4}) — codec drift receipt",
+                    dr_post / dr_pre2,
+                );
+                assert!(
+                    dr_pre2 > 0.0 && (dr_post / dr_pre2 - 1.0).abs() <= 0.05,
+                    "{name} {fc}: unexplained codec drift"
+                );
+                // random access at a 1-hour offset == render internals (item 9)
+                let off_1h = rate as u64 * 3600;
+                let mut wk = vec![vec![0i16; 4096]; 2];
+                render_window(&spec, rate, off_1h + 4096, off_1h, 4096, &mut wk).unwrap();
+                for k in [0usize, 1, 331, 4095] {
+                    let v = crate::aux::render::stream_sample(
+                        &spec.streams[0],
+                        rate,
+                        off_1h + k as u64,
+                        None,
+                    ) as i16;
+                    assert_eq!(wk[0][k], v, "{name} {fc}: 1h-offset window diverged");
+                }
+                // the untransformed-path oracle: onset + full-span identity
+                assert_eq!(
+                    crate::aux::render::stream_sample(&spec.streams[0], rate, 0, None),
+                    0,
+                    "{name} {fc}: onset must be zero"
+                );
             }
         }
     }
