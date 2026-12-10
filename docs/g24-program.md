@@ -189,8 +189,10 @@ What the gauntlet additionally measured (all in-support of the verdict):
    theta truth) — an authoring-safety property, not an acoustic one.
 2. **The additive alternative fails on delivery band, measurably**: at
    BOTH energy normalizations (equal-carrier and equal-total — which
-   coincide to ×1.000-1.001 by construction: with the theta tone at
-   equal-theta-LINE-POWER the total energies match analytically), the
+   coincide to ×1.000-1.001 by construction: the additive theta tone was
+   authored at power EQUAL TO THE TWO AM SIDEBANDS' COMBINED POWER —
+   T = A·d/√2, i.e. d²/2 = 12.5% of carrier power at depth 0.5 — so
+   RMS² matches analytically on both sides: A²/2 + (A·d/2)² on each), the
    additive arm delivers theta as a pure 5.859 Hz LINE — infrasonic,
    outside the reproducible band of real playback chains — while the AM
    representation delivers it as 34.141/45.859 Hz sidebands riding an
@@ -280,8 +282,12 @@ Findings:
    −17.6 dB on the overlay), HP 30 Hz ×2 (subsonic, −3.9 dB), LP 8 kHz
    (the N22 degraded-row class, −0.0 dB) — the recovered depth ratio
    stays within 0.0003 of the unfiltered value on every
-   class/rate/filter cell (0.5064…0.5087 across all 27 cells). The HP
-   filters shift the carrier's phase by up to ~82° (an HP far below its
+   class/rate/filter cell (0.5064…0.5087 across all 27 cells) — within
+   the TESTED transfer functions, whose gains vary slowly across the
+   ±1 Hz sideband span; the ratio-invariance is NOT a property of
+   arbitrary linear filters (a notch or shelf on one sideband would
+   rescale the recovered depth). The HP filters shift the carrier's
+   phase by up to ~82° (an HP far below its
    cutoff is nearly a differentiator), which is EXACTLY why the
    post-filter demodulator is a complex I/Q lock-in: a |y|-at-gate
    demod breaks on the phase shift (measured: the ratio pinned at 1.0);
@@ -558,3 +564,168 @@ S1/physiology boundary, and freeze the authoring guidance: default 396 Hz
 for music-adjacent placement, mask-aware selection where the music line
 table justifies it, duration grids derived per (rate, carrier), and the
 amplitude lever bound by headroom admission.
+
+## G24-G — final scientific closure (2026-12-09, verdict: PASS WITH LIMITATIONS)
+
+### Gate-by-gate verdict matrix (all closed; lineage `d568ad1 → 6bafc56 → 11d8a8c → efb9138 → b0fb49e → d88af52`)
+
+| gate | verdict | commit |
+|---|---|---|
+| G24-A real-recording acquisition | recorded: 8-class hash-locked corpus (6 original + 2 F holdouts); float/24-bit sources REJECTED, never converted; headroom admission policy established (loud masters refused at any amplitude) | program record + `d568ad1` chain |
+| G24-B fixed vs phase-aware 40 Hz | NEGATIVE — phase-aware delta within the renderer's quantization floor (≤2e-3 relative) | `d568ad1` |
+| G24-C coupled vs independent | NO PROMOTION — C ≡ I′ bit-exact (equivalence theorem); coupling = 0-byte authoring safety, statically replicable | `6bafc56` |
+| G24-D slow-wave delivery | DIGITAL PASS (fidelity within floors) / ACOUSTIC DELIVERY LIMITED (−17.6 dB through a plausible 300 Hz highpass) | `11d8a8c` |
+| G24-E carrier placement | 396/528/852 Hz DELIVERY PASS through the tested codecs and EQ; 40 Hz DELIVERY LIMITED; codec provenance receipts added | `efb9138` + `d88af52` |
+| G24-F adaptive selection | PASS on the preregistered LI objective (+2.79/+11.56 dB vs fixed 396 Hz on both independent holdouts), conditional findings recorded | `b0fb49e` |
+
+No conditional finding is promoted to a universal rule anywhere in this
+record: the 852 Hz holdout wins do not make 852 Hz universal (396 Hz is
+the optimum for piano-like spectra), and the piano tie does not disable
+adaptation (it demonstrates correct deferral).
+
+### Quantitative scientific audit
+
+**The LI metric (G24-F), exact definition**: LI = 10·log10(|music Hann
+line at fc| / |overlay Hann line at fc|), both lines measured with the
+identical estimator over the identical mid-120 s window; LOWER = better
+integration; ΔLI = LI(F0) − LI(Farm), POSITIVE = improvement — verified
+against the raw receipts (piano: LI {−32.03, −20.16, −27.64}; holdout A:
+{−31.65, −36.75, −34.43}; holdout B: {−32.34, −32.08, −43.91}; the
+reported ΔLI +2.79 = −31.65 − (−34.43), +11.56 = −32.34 − (−43.91)). The
+preregistered threshold (0.5 dB) and measured margins are retained
+UNROUNDED. Explicit boundaries: the metric is a spectral signal ratio,
+NOT a psychoacoustic listening score; two independent albums do not
+establish universal genre transfer; whole-file feature analysis is
+offline authoring selection, NOT causal real-time prediction (no
+switching is implemented or claimed); the F6 oracle is a post-hoc
+diagnostic, NOT a deployable selector (it measured the evaluation window
+the arms were scored on); and NO clinical, cognitive, spiritual or
+sleep-efficacy conclusion follows from any G24 measurement.
+
+**AM sideband amplitude vs power**: for sinusoidal AM at depth d, each
+sideband has amplitude d/2 of the carrier (0.25 at d = 0.5), each
+sideband POWER is (d/2)² = 6.25% of carrier power, and the two sidebands
+TOGETHER carry 12.5% of carrier power — NOT 50% of carrier energy. The
+committed receipts are consistent with this: the F receipts recover
+mix-Hann depth (|s1|+|s2|)/|carrier| = 0.5000 (in the amplitude domain,
+= d); the C receipt `sidebands 1086037159` is the SUM of sideband
+amplitudes (predicted d×carrier amplitude = 1.078e9, +0.7% = the
+B-recorded rectangular bin-leakage floor). The C additive normalization
+was authored in the POWER domain: theta tone amplitude T = A·d/√2
+equates the tone's power to the sideband PAIR's power (d²/2 = 12.5% of
+carrier power), which is exactly why both arms' RMS evaluate to
+√(A²/2 + (A·d/2)²) analytically (measured 4586 vs 4589 — the recorded
+×1.001 scale). No record claims 50% of carrier energy from the
+sidebands.
+
+**Filtering claims are restricted to the tested transfer functions**
+(HP 300 Hz slow-gain, HP 30 Hz ×2, LP 8 kHz, plus the tested codec
+implementations afconvert/Lame). The measured depth-ratio invariance
+depends on the filter's gain varying slowly across the ±1 Hz sideband
+span; arbitrary linear filters (a notch or shelf on one sideband) would
+rescale the recovered depth ratio and are not covered by this record.
+
+### Conservative authoring guidance (research policy, not a format feature)
+
+1. **Fixed 396 Hz remains the tested baseline** carrier for
+   music-adjacent placement (DELIVERY PASS in E, the F0 comparison point
+   in F).
+2. **Music-line-aware selection (F3) is the leading optional OFFLINE
+   selector** where recordings permit whole-file analysis: one feature
+   (the music's Hann line at each candidate carrier), argmin, no weights
+   to tune — F achieved every win with it.
+3. **528 and 852 Hz remain supported alternatives** (each DELIVERY PASS
+   in E; 852 Hz won both F holdouts, 528 Hz won holdout A's mid-window).
+4. **The existing peak-headroom refusal policy stays in force** (admitted
+   amplitude from MIX_CEILING-derived budgets; loud masters refused at
+   any amplitude — never gain-escalated).
+5. **Endpoint grids are derived per (rate, carrier)** — the minimal
+   integer-period block N = rate_millihertz / gcd(carrier_mhz,
+   rate_millihertz): 44.1 kHz {396→1225, 528→7350, 852→3675, 40→2205};
+   48 kHz {396→4000, 528→1000, 852→4000, 40→1200}. Apply with the
+   carrier-phase (sloped residual ≈ one sample of carrier) and envelope
+   caveats from the D/E sections.
+6. **Endpoint quantization reduces but does not eliminate end-of-stream
+   clicks** (measured on-grid ends of 33–925 PCM, bounded by the
+   carrier's own sample-slope; the envelope phase at the boundary is
+   uncontrolled; the off-grid worst case approaches half of peak).
+7. **No new renderer field, CLI selector or ACAUX grammar change** is
+   adopted on the basis of G24: selection is authoring-side (whole-file
+   features over frozen descriptor fields).
+
+### Reproducibility inventory
+
+- **Corpus**: 8 classes, CC0/OGA/Commons provenance with per-file
+  SHA-256 in `scripts/g24_fetch.sh` — re-verified hash-exact at closure
+  (all 8 "have (verified)"; originals never converted: 16-bit PCM stereo
+  at 44.1 kHz {piano, jazz, electro_funk, jazz_brass, cinematic_calm},
+  96 kHz {electronic_loop}, 48 kHz {the two F holdout albums}).
+- **Wire/grammar identity**: wire v8 golden vectors and the ACAUX grammar
+  (60 B single / 98 B double, coupling field free) re-asserted inside
+  every G24 gate run; no wire encode occurs in any gate.
+- **Published release**: crates.io `manifold-acoustics 0.13.0` —
+  re-checked at closure: `yanked = false`, created
+  2026-12-08T23:44:43.587779Z, checksum `a22d153421d453e4…` matching the
+  publication record. UNCHANGED.
+- **Commit lineage**: `0e953ac` (S1) → publication chain (`3ade8bb`,
+  `23712dd`) → `d568ad1` (B) → `6bafc56` (C) → `11d8a8c` (D) →
+  `efb9138` (E) → `b0fb49e` (F) → `d88af52` (E provenance).
+- **Estimator inventory** (all validated in-record): the S1 ratiometric
+  carrier-gated demodulator (amplitude-independent); the complex I/Q
+  lock-in (phase-shift-immune; two-pass state settling); Hann
+  differential lines (mask-free); sample-accurate post-codec alignment;
+  the direct signal-difference identity for untransformed paths.
+- **Numerical floors recorded in-record, not summarized**: renderer
+  quantization max 4.39 PCM / RMS 1.10 (4.79e-4 of a 19%-FS peak,
+  all-negative through the truncation chain); rectangular-line depth
+  leakage ~0.6-0.7%; Hann-line depth floor ≤3e-4; S1 bounds (384 smp
+  period / 256 smp phase / 0.005 depth); codec drift ≤0.009; the LI
+  margin floor ≪0.1 dB.
+- **Test inventory**: 174 tests — 133 always-run + 41 corpus-gated, green
+  at closure (133/0/41); fmt and clippy clean.
+
+### Supported claims (and their receipts)
+
+1. ACAUX overlays never change the primary wire v8 bytes (every gate's
+   in-process corpus-hash and golden asserts).
+2. The qualified AM representation recovers envelope
+   frequency/depth/phase within the recorded floors on real recordings
+   at admitted amplitudes (D).
+3. The modulation envelope survives the tested linear EQ transforms at
+   depth-ratio 1.0 and the tested lossy codec round-trips at ratio
+   ≥0.991 (D/E).
+4. Slow-wave fidelity at 0.75/0.8/1 Hz is digitally qualified (D).
+5. Music-aware offline carrier selection improves the preregistered
+   local-interference objective on the tested independent recordings
+   (F).
+6. Coupling is authoring safety only (C).
+
+### Explicitly unsupported claims
+
+NO audible-difference, listening-comfort, masking-perception,
+device-or-brand playback, genre-universal placement, real-time
+adaptation, or neurological/clinical/cognitive/spiritual/sleep-efficacy
+claim is made or authorized by G24. Signal measurements are signal
+measurements.
+
+### Remaining measurement limitations
+
+Two-album independent-holdout coverage; whole-file (not windowed)
+selection (the identified ≤2.31 dB headroom); the tested transform set
+(three numerical filters, two codec implementations); 40 Hz acoustic
+delivery limited to chains that reproduce low-frequency energy; the
+host's FFmpeg unavailable (an environmental gap, not an evidence gap).
+Psychoacoustic listening, device measurement and physiological studies
+are SEPARATELY PREREGISTERED research programs, not G24 gates.
+
+### Frozen production-format confirmation
+
+Wire v8, the ACAUX v1 grammar (60/98 B descriptors, the coupling field),
+the CLI surface, and the published `manifold-acoustics 0.13.0` are
+unchanged by the entire G24 program. The applied research record is
+FROZEN at this state; future work in those directions opens the next
+preregistered program rather than reopening G24.
+
+**Final G24 verdict: PASS WITH LIMITATIONS** — every gate closed with
+committed receipts; the evidence reconciles; the limitations above are
+recorded, not hidden. G24 is FROZEN.

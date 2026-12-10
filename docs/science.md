@@ -1604,6 +1604,65 @@ RUN-TIME golden verification requires Rosetta on this machine (not
 installed) or a consumer on another arch — the exact command is
 documented in the release notes for the user-run gate.
 
+### 8.30 G24 — the applied theta/gamma/slow-wave program, closed (research-only; wire v8 and the frozen ACAUX grammar untouched)
+
+**Scope and boundaries.** G24 was research-only from day one: the
+published 0.13.0 and the frozen ACAUX v1 grammar are unchanged by every
+gate; no efficacy, audibility or comfort claim is made anywhere; the
+0.75–1 Hz work establishes digital reproduction only. Full receipts:
+`docs/g24-program.md`. Program lineage `d568ad1 → 6bafc56 → 11d8a8c →
+efb9138 → b0fb49e → d88af52 → (G24-G closure)`.
+
+**Gate-by-gate dispositions.**
+
+- **G24-A (corpus baseline)** — 8-class hash-locked CC0 corpus
+  (44.1/48/96 kHz 16-bit stereo; float and 24-bit probes REJECTED,
+  originals never converted); headroom admission policy (loud masters
+  refused at any amplitude, budget-based, peak-across-channels).
+- **G24-B (fixed vs phase-aware 40 Hz)** — **NEGATIVE**: the phase-aware
+  advantage over fixed-phase carriers is within the renderer's
+  quantization floor (≤2e-3 relative; measured deltas −0.02/+0.00/+0.01
+  dB).
+- **G24-C (coupled vs independently replicated descriptors)** —
+  **NO PROMOTION**: the coupled dual renders BIT-EXACT equal to the
+  independent dual carrying the master's theta fields (the equivalence
+  theorem; the slave's own mod fields are ignored by the coupled path).
+  Coupling is a 0-byte authoring-safety mechanism; the additive
+  gamma+theta alternative is differentiated by placement only (theta as
+  an infrasonic 5.859 Hz line vs AM's 34.1/45.9 Hz sidebands).
+- **G24-D (slow-wave delivery, 0.75/0.8/1 Hz)** — **DIGITAL PASS /
+  ACOUSTIC DELIVERY LIMITED**: S1's ratiometric bounds hold verbatim at
+  13–42% FS (freq ≤1.3e-4 Hz, depth ≤3e-4, phase ≤162 smp); the envelope
+  survives the tested linear filters at depth-ratio 1.0000 while the
+  40 Hz carrier loses −17.6 dB through a 300 Hz highpass. AM power
+  audit recorded: sideband pair = 12.5% of carrier power (each sideband
+  0.25 of carrier AMPLITUDE, 6.25% of carrier POWER).
+- **G24-E (carrier placement + playback robustness)** — 396/528/852 Hz
+  DELIVERY PASS through the tested transforms (AAC-LC afconvert + MP3
+  lame 128 kbps at depth ratio ≥0.991, phase ≤0.6°, stereo bit-exact;
+  EQ losses −0.7…−2.1 dB); 40 Hz DELIVERY LIMITED (−17.6 dB on the
+  small-speaker highpass). Implementation-scoped codec claims with
+  provenance receipts (versions, argv, determinism: lame
+  byte-deterministic, afconvert payload-deterministic).
+- **G24-F (adaptive musical integration)** — **PASS** on the
+  preregistered LI objective (+2.79/+11.56 dB vs fixed 396 Hz on two
+  genuinely independent CC0 album holdouts, 5.6×/23× the 0.5 dB margin)
+  with recorded conditionals: no universal carrier (396 Hz optimal for
+  piano-like spectra), F5's blended weights add nothing over mask-aware
+  F3, whole-file selection leaves ≤2.31 dB versus windowed (the oracle
+  gap). CROSS-GATE: endpoint grids are gcd(rate, carrier) per pair —
+  the D-era 2205-sample grid does not transfer across rates or
+  carriers.
+
+**G24-G closure verdict: PASS WITH LIMITATIONS** — every gate closed
+with committed receipts; the evidence reconciles (corpus re-verified,
+registry 0.13.0 re-checked unchanged, lineage continuous); the
+limitations (two-album holdout coverage, whole-file selection, tested
+transform set, no perceptual/physiological evidence) are recorded in the
+program record. G24 is frozen; perceptual listening, device measurement
+and physiological studies are separately preregistered programs.
+
+
 ## 9. Standing principles (the honest-results contract)
 
 1. Complete accounting, always: fields, masks, deltas, headers; selection
