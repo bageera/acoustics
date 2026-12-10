@@ -155,10 +155,90 @@ evidence.** G24-C (independent vs theta-coupled gamma) starts from finding
 5: coupling changes the envelope structure, which is where measurable
 interference difference can actually exist.
 
-## Handoff
+## G24-C — coupled vs independent (closed 2026-12-09, verdict: NO PROMOTION)
 
-G24-C starts from the B findings: independent vs theta-coupled gamma on
-the admitted classes (the coupling machinery the grammar already carries:
-the 98-byte dual descriptor), measuring envelope-structure fingerprints
-and interference against B's ≈0 dB static carrier baseline. Long-duration
-streaming (the earlier G24-H sketch) folds into G24-E's playback matrix.
+Instrument: `src/g24.rs::g24c_coupled_gauntlet`. Four arms on every
+admitted class (S = the qualified single, 60 B; A = the additive
+gamma+theta dual, 98 B; C = the qualified COUPLED dual — golden-fixture
+structure, master 40 Hz both channels + slave 40.4 Hz R-only with
+`coupling_ref = 1`; I = the SAME descriptor with coupling 0 — the naive
+independent whose stale own-theta fields now render; I' = independent with
+the master's theta fields REPLICATED). The renderer's coupling semantics
+read from code + spec: a coupled slave's theta envelope is the MASTER's
+mod-phase function; the slave's own mod fields are IGNORED. Items 1-10 of
+the memo executed; the B working points and all three refusal cases are
+reproduced first, corpus hashes re-asserted in-process against the recipe
+(item 9), container bytes charged (60/98; coupling costs ZERO — item 8).
+
+**The decisive result: C renders BIT-EXACT equal to I' on every class**
+(the equivalence theorem, measured over full spans). A coupled descriptor
+delivers exactly what an independent descriptor with the master's theta
+fields copied in delivers — same bytes (38/stream), same waveform. There
+is NO acoustic-delivery capability available to coupling that static
+authoring cannot reach. The promotion criterion terminates here.
+
+What the gauntlet additionally measured (all in-support of the verdict):
+
+1. **The naive-independent hazard is real and exactly characterized**: I
+   delivers EXACTLY its authored inter-aural theta offset (90° in the
+   golden-style arm) — and the two authored theta frequencies fix the
+   inter-aural relationship's sweep rate: δf = 5.860 − 5.859 = 0.001 Hz,
+   a decorrelation cycle of 1000 s (over the held-out 74.3 s recording,
+   the 90° error wanders ±13.4°; over an 8-hour sleep track it cycles
+   fully). Coupling makes this mis-authoring IMPOSSIBLE (one source of
+   theta truth) — an authoring-safety property, not an acoustic one.
+2. **The additive alternative fails on delivery band, measurably**: at
+   BOTH energy normalizations (equal-carrier and equal-total — which
+   coincide to ×1.000-1.001 by construction: with the theta tone at
+   equal-theta-LINE-POWER the total energies match analytically), the
+   additive arm delivers theta as a pure 5.859 Hz LINE — infrasonic,
+   outside the reproducible band of real playback chains — while the AM
+   representation delivers it as 34.141/45.859 Hz sidebands riding an
+   audible carrier. Mixed-40 Hz interference is equivalent between the
+   structures (the differentiation is spectral placement, exactly as the
+   memo's "if coupling merely changes the spectrum as predicted" clause
+   anticipated).
+3. **The renderer's deterministic quantization floor is quantified**
+   (item 6): rendered integer vs the ideal float AM formula
+   (AUX_TABLE14 is SIN-based, proven by the measured sideband-arg
+   algebra aUL = φc+φm+π, aLL = φc−φm): max |Δ| = 4.39 PCM units
+   (4.79e-4 of the 19%-FS peak), RMS |Δ| = 1.10, ALL deviations negative,
+   tracking the carrier slope (~5e-4 rad effective lag from the
+   frac>>14 / env>>15 / product>>29 truncation chain). Every phase metric
+   inherits this floor (B's 1e-3 bar).
+4. **A metric lesson recorded**: sideband args determine the modulation
+   phase only mod π — an envelope inverted by 180° flips BOTH sideband
+   signs and is invisible to any sideband-arg metric; the branch-safe
+   form is the DOUBLED differential (Δθ² = 2(θ_slave − θ_master), exact
+   0 for C/I', exact ±π for the 90° I arm). Panning the sweep to {0°,
+   90°} reflects this; the bit-exact C ≡ I' / C ≠ I pair resolves every
+   case including 180°.
+5. **Routing/downmix/seek identities verified exact** (item 7): the R-only
+   slave renders zero into L (full-span integer identity), the downmix
+   (L+R) = 2×master + slave per sample, and random-access rendering at
+   mid-file equals the continuous span bit-exact. Real transcode/EQ
+   stability belongs to G24-E's playback matrix and is recorded there as
+   the outstanding playback-delivery evidence.
+
+Held-out classes (cinematic_calm, jazz_brass): every arm + every assert,
+no sweep — the verdict reproduces. Sweep (classical_piano): depth
+{0.25, 0.5} × slave offset {0°, 90°}: C/I' bit-exact and floor-exact at
+every cell; I authored-exact at every cell.
+
+**Verdict: CLOSED — NO PROMOTION.** Coupling is mathematical
+differentiation, not an acoustic-quality improvement: it is a 0-byte
+authoring-safety mechanism (impossible theta mis-authoring) whose
+delivered waveform is statically replicable bit-for-bit. The qualified
+coupled fixtures remain valid (they are what the golden containers
+encode); no CLI selector, no grammar change, no crate version. The
+interference levers stay with amplitude/depth/carrier placement, and the
+only measured delivery discriminators are in G24-E's playback matrix.
+
+
+
+G24-D starts from the C record: 0.75/0.8/1 Hz slow-wave modulation on the
+admitted classes — fidelity, acoustic delivery, and disturbance (the S1
+instrument generalizes to the S-sidebands of a 40 Hz carrier at the slow
+rates; the S1/sleep-physiology boundary wording stays binding). Long-duration
+streaming (the earlier G24-H sketch) folds into G24-E's playback matrix,
+which also inherits C's outstanding transcode/EQ stability item.

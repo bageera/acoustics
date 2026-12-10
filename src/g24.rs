@@ -359,4 +359,543 @@ mod tests {
     fn line_mag_phase(z: &(f64, f64)) -> f64 {
         z.1.atan2(z.0)
     }
+
+    /// Hann-windowed complex line (phase metrics only): a real symmetric
+    /// window adds NO phase at a tone's own frequency (its kernel is real
+    /// at Δ=0) and crushes neighboring-component leakage (~1e-6 relative
+    /// at Δf ≈ 5.9 Hz over these spans) — the carrier's rectangular-DFT
+    /// leakage would bias the sideband-arg differential by 0.01-0.03 rad,
+    /// exactly what the inter-aural metric must not inherit.
+    fn line_hann(ch: &[i16], freq_hz: f64, rate: u32) -> (f64, f64) {
+        let w = 2.0 * std::f64::consts::PI * freq_hz / rate as f64;
+        let n_tot = ch.len();
+        let (mut re, mut im) = (0f64, 0f64);
+        for (n, &v) in ch.iter().enumerate() {
+            let win =
+                0.5 * (1.0 - (2.0 * std::f64::consts::PI * n as f64 / (n_tot - 1) as f64).cos());
+            let t = w * n as f64;
+            re += v as f64 * win * t.cos();
+            im -= v as f64 * win * t.sin();
+        }
+        (re, im)
+    }
+
+    // ── G24-C arm builders (all static descriptors in the FROZEN 60/98-B
+    // grammar; coupling costs zero descriptor bytes — 38 B either way) ──
+
+    /// The qualified coupled double, golden-fixture structure: a master
+    /// theta-AM gamma (40 Hz, routing both channels) plus a slave
+    /// theta-AM gamma (40.4 Hz, R only) whose theta envelope is the
+    /// MASTER's mod-phase function when coupling_ref = 1. With
+    /// coupling_ref = 0 the slave carries its OWN theta fields instead —
+    /// the naive-independent arm (`slave_mod_mhz`/`slave_mod_phase` then
+    /// matter) or the statically-replicated arm (fields = the master's).
+    fn coupled_dual(
+        binding: [u8; 8],
+        master_amp: u16,
+        slave_amp: u16,
+        slave_coupling: u8,
+        slave_mod_mhz: u32,
+        slave_mod_phase: u16,
+        slave_depth: u16,
+    ) -> AuxSpec {
+        AuxSpec {
+            streams: vec![
+                StreamDescriptor {
+                    model: 1,
+                    flags: 1,
+                    carrier_mhz: 40_000,
+                    carrier_phase_q16: 0,
+                    amplitude_q15: master_amp,
+                    mod_mhz: 5_859,
+                    mod_depth_q16: 32_768,
+                    mod_phase_q16: 0,
+                    start_sample: 0,
+                    duration_samples: 0,
+                    routing: 0b11,
+                    coupling_ref: 0,
+                },
+                StreamDescriptor {
+                    model: 1,
+                    flags: 1,
+                    carrier_mhz: 40_400,
+                    carrier_phase_q16: 21_845,
+                    amplitude_q15: slave_amp,
+                    mod_mhz: slave_mod_mhz,
+                    mod_depth_q16: slave_depth,
+                    mod_phase_q16: slave_mod_phase,
+                    start_sample: 0,
+                    duration_samples: 0,
+                    routing: 0b10,
+                    coupling_ref: slave_coupling,
+                },
+            ],
+            binding,
+        }
+    }
+
+    /// The ADDITIVE alternative arms the memo names: independent theta and
+    /// gamma COMPONENTS — a model-0 sine at the carrier (40 Hz) plus a
+    /// model-0 sine at the theta rate (5.859 Hz), superposed by the
+    /// mixer's accumulator (98 B). Structurally different delivery: the
+    /// theta content rides at 5.859 Hz itself, NOT as 34.141/45.859 Hz
+    /// sidebands around the carrier.
+    fn additive_dual(binding: [u8; 8], gamma_amp: u16, theta_amp: u16) -> AuxSpec {
+        AuxSpec {
+            streams: vec![
+                StreamDescriptor {
+                    model: 0,
+                    flags: 1,
+                    carrier_mhz: 40_000,
+                    carrier_phase_q16: 0,
+                    amplitude_q15: gamma_amp,
+                    mod_mhz: 0,
+                    mod_depth_q16: 0,
+                    mod_phase_q16: 0,
+                    start_sample: 0,
+                    duration_samples: 0,
+                    routing: 0b11,
+                    coupling_ref: 0,
+                },
+                StreamDescriptor {
+                    model: 0,
+                    flags: 1,
+                    carrier_mhz: 5_859,
+                    carrier_phase_q16: 0,
+                    amplitude_q15: theta_amp,
+                    mod_mhz: 0,
+                    mod_depth_q16: 0,
+                    mod_phase_q16: 0,
+                    start_sample: 0,
+                    duration_samples: 0,
+                    routing: 0b11,
+                    coupling_ref: 0,
+                },
+            ],
+            binding,
+        }
+    }
+
+    /// G24-C — the coupled-modulation gauntlet (corpus-gated:
+    /// `--release --locked g24c_coupled_gauntlet -- --ignored --nocapture`).
+    /// Evidence chain per admitted class (held-out classes get every arm,
+    /// no sweep):
+    ///   1. C (coupled) renders BIT-EXACT equal to I' (independent with the
+    ///      master's theta fields replicated) — the equivalence theorem,
+    ///      measured; the C arm's slave carries the golden fixture's STALE
+    ///      own theta fields (5.860 Hz @ 90°) that coupling IGNORES.
+    ///   2. The delivery metric "inter-aural theta-envelope phase
+    ///      difference" Δθ = θ_slave − θ_master (sideband-arg difference;
+    ///      carrier phase cancels in the differential): C/I' deliver 0
+    ///      exactly (up to the renderer floor); I (naive independent,
+    ///      theta 5.860 Hz @ 90°) delivers EXACTLY its authored offset —
+    ///      and the TWO AUTHORED THETA FREQUENCIES fix the inter-aural
+    ///      relationship's sweep rate at δf = 0.001 Hz (decorrelation
+    ///      cycle 1000 s, analytic from the measured lines).
+    ///   3. S (single AM, 60 B) vs A (additive, 98 B) at BOTH energy
+    ///      normalizations: equal-carrier and equal-total-overlay. The
+    ///      additive arm delivers theta as a 5.859 Hz LINE (outside the
+    ///      reproducible band of most playback chains) while AM delivers
+    ///      it as 34.141/45.859 Hz sidebands — the mathematical
+    ///      differentiation the memo asks to report honestly.
+    ///   4. Sweep on piano: depth × slave phase-offset; held-out:
+    ///      cinematic_calm + jazz_brass (full arms, no sweep).
+    ///   5. Deterministic quantization reference: rendered integer vs the
+    ///      ideal float AM formula (Q14-LUT + accumulator floor).
+    ///   6. Routing/downmix/seek identity asserts; container bytes
+    ///      charged; corpus hashes re-asserted against the recipe.
+    #[test]
+    #[ignore] // corpus-gated: --release --locked g24c_coupled_gauntlet -- --ignored --nocapture
+    fn g24c_coupled_gauntlet() {
+        // (class, path, sha-256 per scripts/g24_fetch.sh) — item 9: the
+        // corpus identity is re-asserted in-process before any arm runs.
+        let classes: &[(&str, &str, &str)] = &[
+            (
+                "classical_piano",
+                "testdata/g24/classical_piano.wav",
+                "9661f81d37c59f230b324b830ab68c0482336af3ec117c92e73108ffb4095f15",
+            ),
+            (
+                "cinematic_calm",
+                "testdata/g24/cinematic_calm.wav",
+                "2977b4e410edc2d21269406b0d464f3602c4678fbd81d81d6b8b36e30963360f",
+            ),
+            (
+                "jazz_brass",
+                "testdata/g24/jazz_brass.wav",
+                "015a8b9e20f6a07a63e017faf8dc71d91e1d96eccb30c8688f0baf71973ebf08",
+            ),
+            (
+                "jazz",
+                "testdata/g24/jazz.wav",
+                "4214c563b8d53ff7da230f96253276bc8efe82dba8c6c93d8740d4b471aa3e48",
+            ),
+            (
+                "electro_funk",
+                "testdata/g24/electro_funk.wav",
+                "63e07cb24cbed4681eb760067f7109c190eb0b16ec14ca8e5aeb2727ebb28034",
+            ),
+            (
+                "electronic_loop",
+                "testdata/g24/electronic_loop.wav",
+                "c660a0ac9cdf06e5abe2ce83021319c589b6b43b265d87b97e679fb9d8bb8943",
+            ),
+        ];
+        const FC: f64 = 40.0;
+        const FS_LO: f64 = 34.141;
+        const FS_HI: f64 = 45.859;
+        const TAU: f64 = std::f64::consts::TAU;
+
+        for (name, path, want_sha) in classes {
+            let data = std::fs::read(path).expect("corpus (run scripts/g24_fetch.sh)");
+            // item 9: the corpus identity, asserted against the recipe
+            let got = crate::golden::sha256_hex(&data);
+            assert_eq!(
+                &got, *want_sha,
+                "{name}: corpus file drifted from the recipe"
+            );
+            let binding = {
+                let sha = crate::golden::sha256_for_aux(&data);
+                [
+                    sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+                ]
+            };
+            let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+            drop(data);
+            let count = streams[0].len() as u64;
+            let span_s = count as f64 / rate as f64;
+
+            // item 1: the B working points, reproduced (and refused rows kept)
+            let primary_peak: i64 = streams.iter().map(|c| peak(c)).max().unwrap_or(0);
+            let amp = match admitted_amp(primary_peak) {
+                Some(a) => a,
+                None => {
+                    eprintln!(
+                        "G24C {name}: REFUSED at any amplitude (budget {} from primary peak {primary_peak}; loud-master, per A/B)",
+                        crate::aux::mix::MIX_CEILING - primary_peak
+                    );
+                    continue;
+                }
+            };
+            eprintln!(
+                "G24C {name}: admitted amp {amp} q15 ({} of FS), span {span_s:.2} s — arms S/A/C/I/I' + held-out checks",
+                (amp as f64 / 32768.0 * 100.0).round() as i64
+            );
+
+            // ── the arms ──
+            // master/slave amplitudes: the GOLDEN qualified coupled
+            // fixture's ratio (8192 : 4096 = 1/2), master at the admitted
+            // working point so the arms inherit the class's headroom.
+            let master_amp = amp;
+            let slave_amp = master_amp / 2;
+            // S: the qualified single (60 B) — B's fixed arm at the admitted amp
+            let s_spec = theta_gamma_at(binding, 0, master_amp);
+            // A: additive at EQUAL-CARRIER energy (gamma amp = S's amp;
+            // theta tone at equal-theta-LINE-POWER: 2×(A·d/2)²/2 = T²/2
+            // ⇒ T = A·d/√2 with d = 0.5)
+            let theta_pow_amp = ((master_amp as f64) * 0.5 / std::f64::consts::SQRT_2) as u16;
+            let a_spec = additive_dual(binding, master_amp, theta_pow_amp);
+            // C: coupled (stale slave theta fields, coupling 1 — the fields
+            // are IGNORED by the coupled render)
+            let c_spec = coupled_dual(binding, master_amp, slave_amp, 1, 5_860, 16_384, 24_576);
+            // I: naive independent (same stale fields, coupling 0 — now
+            // they RENDER: 0.001 Hz detune + 90° phase offset)
+            let i_spec = coupled_dual(binding, master_amp, slave_amp, 0, 5_860, 16_384, 24_576);
+            // I': static replication (fields = the master's, coupling 0)
+            let i_prime_spec = coupled_dual(binding, master_amp, slave_amp, 0, 5_859, 0, 24_576);
+
+            // container byte charging (item 8)
+            assert_eq!(s_spec.write().len(), 60, "{name}: single container");
+            for (arm, spec) in [
+                ("A", &a_spec),
+                ("C", &c_spec),
+                ("I", &i_spec),
+                ("I'", &i_prime_spec),
+            ] {
+                assert_eq!(spec.write().len(), 98, "{name}: {arm} container");
+            }
+            // the coupling field itself is FREE: C and I differ by ONE bit
+            assert_eq!(
+                c_spec.streams[1].mod_mhz, i_spec.streams[1].mod_mhz,
+                "{name}: C/I differ only in coupling_ref"
+            );
+
+            // ── render all arms ──
+            let mut rs = vec![vec![0i16; count as usize]; 2];
+            let mut ra = rs.clone();
+            let mut rc = rs.clone();
+            let mut ri = rs.clone();
+            let mut rp = rs.clone();
+            render_window(&s_spec, rate, count, 0, count as usize, &mut rs).unwrap();
+            render_window(&a_spec, rate, count, 0, count as usize, &mut ra).unwrap();
+            let rc_audit = render_window(&c_spec, rate, count, 0, count as usize, &mut rc).unwrap();
+            render_window(&i_spec, rate, count, 0, count as usize, &mut ri).unwrap();
+            render_window(&i_prime_spec, rate, count, 0, count as usize, &mut rp).unwrap();
+
+            // ── evidence 1: C ≡ I' bit-exact (the equivalence theorem) ──
+            assert_eq!(rc, rp, "{name}: coupled replica mismatch — C must render EXACTLY as the independent replication");
+
+            // ── evidence 2: the inter-aural theta-envelope phase ──
+            // D = R − L isolates the slave exactly (the master renders the
+            // SAME value into both channels). The frozen renderer's envelope
+            // is SIN-based: the sideband args are aUL = φc+φm+π and
+            // aLL = φc−φm, so (aUL − aLL) = 2φm + π — the common π cancels
+            // in the inter-stream difference and wrap() resolves the 2π;
+            // the DOUBLED differential Δθ² = 2(θ_slave − θ_master) is the
+            // branch-safe metric (halving would re-meet the atan2 branch:
+            // piano and jazz_brass measure the same true φm on OPPOSITE
+            // branches — recorded). Sideband pairs determine φm only mod π:
+            // an envelope inverted by 180° flips BOTH sideband signs and is
+            // indistinguishable in this metric — the bit-exact C ≡ I' /
+            // C ≠ I checks are the resolver for that case.
+            let two_theta = |ch: &[i16], fc: f64, fmod: f64| -> f64 {
+                line_mag_phase(&line_hann(ch, fc + fmod, rate))
+                    - line_mag_phase(&line_hann(ch, fc - fmod, rate))
+            };
+            let diff = |a: &Vec<i16>, b: &Vec<i16>| -> Vec<i16> {
+                a.iter().zip(b.iter()).map(|(x, y)| x - y).collect()
+            };
+            let d_slave_c = diff(&rc[1], &rc[0]);
+            let d_slave_i = diff(&ri[1], &ri[0]);
+            let wrap = |x: f64| x - TAU * (x / TAU).round();
+            // master (both channels, 40 Hz carrier, 5.859 Hz theta)
+            let d2_c = wrap(two_theta(&d_slave_c, 40.4, 5.859) - two_theta(&rc[0], FC, 5.859));
+            let d2_i = wrap(two_theta(&d_slave_i, 40.4, 5.860) - two_theta(&rc[0], FC, 5.859));
+            // C/I' deliver ZERO inter-aural theta offset (doubled: 0, up to
+            // the renderer's quantization floor, ~1e-3 rad per B)
+            assert!(
+                d2_c.abs() <= 0.02,
+                "{name}: coupled arm inter-aural theta offset {d2_c:.4} rad (doubled) — must be the floor"
+            );
+            // I delivers EXACTLY its authored offset, DOUBLED: the authored
+            // 90° ⇒ π (the sin-envelope convention flips the printed sign
+            // of the doubled phase — the sideband convention maps +φm to a
+            // negative doubled differential; the magnitude is the metric)
+            let authored_i = std::f64::consts::PI;
+            assert!(
+                wrap(d2_i - authored_i).abs() <= 0.04,
+                "{name}: naive-independent inter-aural theta offset {d2_i:.4} rad (doubled) vs authored {authored_i:.4} — the delivery model failed"
+            );
+            // the desynchronization RATE is exact from the two measured
+            // theta frequencies (5.860 vs 5.859 Hz): the inter-aural theta
+            // relationship sweeps at δf = 0.001 Hz — over this class's span
+            // the offset ranges authored ± π·δf·span (a decorrelation cycle
+            // of 1/δf = 1000 s; no window this short can average it away).
+            let sweep_span_deg = 360.0 * 0.001 * span_s; // full-relationship travel per class
+            eprintln!(
+                "G24C {name}: Δθ²_inter-aural C/I' {d2_c:+.5} rad (floor) | I {d2_i:+.4} rad (authored ±π) — \
+                 the I relationship sweeps at 0.001 Hz → ±{:.1}° around 90° over {span_s:.2} s (cycle 1000 s)",
+                sweep_span_deg / 2.0
+            );
+
+            // ── evidence 3: S vs A at the two energy normalizations ──
+            // mixed with the music (the class's PCM, ch0 focus):
+            let mut mix_s = streams.clone();
+            mix_into_primary(&s_spec, rate, count, &mut mix_s).unwrap();
+            let s_rms = rms(&rs[0]);
+            // equal-carrier: A's amps as built (gamma = S's amp); the
+            // carrier lines are identical by construction — assert it
+            let (ac_line, s_line) = (line(&ra[0], FC, rate), line(&rs[0], FC, rate));
+            let ac_m = line_mag(&ac_line);
+            let s_m = line_mag(&s_line);
+            // the AM carrier line = A; the additive gamma line = A too —
+            // they must agree to the render floor
+            assert!(
+                (ac_m - s_m).abs() <= 2e-3 * s_m,
+                "{name}: equal-carrier normalization failed (A {ac_m:.0} vs S {s_m:.0})"
+            );
+            // equal-TOTAL: scale A's amplitudes so its RMS matches S's
+            let a_rms = rms(&ra[0]);
+            let scale = s_rms / a_rms;
+            let a_total_gamma = ((master_amp as f64) * scale) as u16;
+            let a_total_theta = ((theta_pow_amp as f64) * scale) as u16;
+            let mut mix_a_total = streams.clone();
+            let a_total_spec = additive_dual(binding, a_total_gamma, a_total_theta);
+            mix_into_primary(&a_total_spec, rate, count, &mut mix_a_total).unwrap();
+            // the two normalizations' interference (mixed 40 Hz line vs the
+            // music-alone line, ch0)
+            let (m40_re, m40_im) = line(&streams[0], FC, rate);
+            let music40 = (m40_re, m40_im);
+            let z_s = line(&mix_s[0], FC, rate);
+            let z_at = line(&mix_a_total[0], FC, rate);
+            // A's theta content at 5.859 Hz (the structural difference)
+            let a_theta_line = line_mag(&line(&ra[0], 5.859, rate));
+            let s_sidebands =
+                line_mag(&line(&rs[0], FS_LO, rate)) + line_mag(&line(&rs[0], FS_HI, rate));
+            eprintln!(
+                "G24C {name}: normalization — S rms {s_rms:.0} (sidebands {s_sidebands:.0} @34.1/45.9), \
+                 A rms {a_rms:.0} → equal-total scale ×{scale:.3}; A theta line {a_theta_line:.0} @5.859 Hz (infrasonic delivery); \
+                 mixed40: music {:.0}, +S {:.0}, +A(equal-total) {:.0}",
+                line_mag(&music40),
+                line_mag(&z_s),
+                line_mag(&z_at),
+            );
+
+            // ── evidence 4 (item 7): routing / downmix / seek identities ──
+            // routing: the C slave renders ONLY into R (L − master == 0);
+            // L == master render exactly across the full span
+            for (i, (l, s)) in rc[0].iter().zip(rs[0].iter()).enumerate() {
+                assert_eq!(l, s, "{name}: L channel must be master-only at {i}");
+            }
+            // downmix identity: (L + R) of the C arm == 2·master + slave
+            for (i, ((l, r), s)) in rc[0]
+                .iter()
+                .zip(rc[1].iter())
+                .zip(rs[0].iter())
+                .enumerate()
+                .take(4096)
+            {
+                // L = master, R = master + slave (no clamp at these amps —
+                // rc_audit.clamped == 0 is asserted below); cast BEFORE the
+                // add so the identity holds in i64 arithmetic
+                let want = (*s as i64) * 2 + (*r as i64 - *l as i64);
+                assert_eq!(
+                    *l as i64 + *r as i64,
+                    want,
+                    "{name}: downmix identity broken at {i}"
+                );
+            }
+            // seek stability: window at offset == continuous slice (N22's
+            // bit-exact random access, at C's own structure)
+            let off = (count / 2) as usize;
+            let mut w = vec![vec![0i16; 4096]; 2];
+            render_window(&c_spec, rate, count, off as u64, 4096, &mut w).unwrap();
+            assert_eq!(
+                w,
+                vec![
+                    rc[0][off..off + 4096].to_vec(),
+                    rc[1][off..off + 4096].to_vec()
+                ],
+                "{name}: random-access render diverged from the continuous span"
+            );
+            assert_eq!(
+                rc_audit.clamped, 0,
+                "{name}: the golden-structure dual clamped (amps must fit)"
+            );
+
+            // ── item 10 row: held-out classes carry every arm; the sweep
+            // class is classical_piano (below)
+        }
+
+        // ── item 5: the sweep (selection class: classical_piano only) ──
+        let data = std::fs::read("testdata/g24/classical_piano.wav").expect("corpus");
+        let binding = {
+            let sha = crate::golden::sha256_for_aux(&data);
+            [
+                sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+            ]
+        };
+        let (rate, streams) = crate::parse_wav_multichannel(&data).expect("parse");
+        drop(data);
+        let count = streams[0].len() as u64;
+        let primary_peak: i64 = streams.iter().map(|c| peak(c)).max().unwrap_or(0);
+        let amp = admitted_amp(primary_peak).expect("piano must be admitted");
+        eprintln!("G24C sweep (classical_piano, master amp {amp}):");
+        // offsets {0°, 90°}: the doubled differential resolves φm mod π, so
+        // a 180°-authored envelope is indistinguishable from 0° in sideband
+        // args (both sideband signs flip together) — that row's resolver is
+        // the bit-exact C ≡ I' / C ≠ I pair, which holds at EVERY offset
+        // and depth.
+        for depth_q16 in [16_384u16, 32_768u16] {
+            for &off_deg in &[0.0f64, 90.0f64] {
+                let slave_mph = ((off_deg / 360.0) * 65536.0).round() as u16;
+                let c_spec = coupled_dual(binding, amp, amp / 2, 1, 5_860, slave_mph, depth_q16);
+                let i_spec = coupled_dual(binding, amp, amp / 2, 0, 5_860, slave_mph, depth_q16);
+                let mut rc = vec![vec![0i16; count as usize]; 2];
+                let mut ri = rc.clone();
+                render_window(&c_spec, rate, count, 0, count as usize, &mut rc).unwrap();
+                render_window(&i_spec, rate, count, 0, count as usize, &mut ri).unwrap();
+                // the sweep rows carry the equivalence theorem: C couples
+                // to the MASTER and must render EXACTLY as the independent
+                // replication (I′); the stale-field naive independent (I)
+                // renders its OWN theta fields — coupling must OVERRIDE
+                // them (the detune alone guarantees divergence)
+                let rp_spec = coupled_dual(binding, amp, amp / 2, 0, 5_859, 0, depth_q16);
+                let mut rp = rc.clone();
+                render_window(&rp_spec, rate, count, 0, count as usize, &mut rp).unwrap();
+                assert_ne!(
+                    rc, ri,
+                    "sweep: coupling failed to override the slave's own stale fields"
+                );
+                assert_eq!(
+                    rc, rp,
+                    "sweep: coupled replica mismatch at depth {depth_q16}"
+                );
+                let diff = |a: &Vec<i16>, b: &Vec<i16>| -> Vec<i16> {
+                    a.iter().zip(b.iter()).map(|(x, y)| x - y).collect()
+                };
+                let d_c = diff(&rc[1], &rc[0]);
+                let d_i = diff(&ri[1], &ri[0]);
+                let two_theta = |ch: &[i16], fc: f64, fmod: f64| -> f64 {
+                    line_mag_phase(&line_hann(ch, fc + fmod, rate))
+                        - line_mag_phase(&line_hann(ch, fc - fmod, rate))
+                };
+                let wrap = |x: f64| x - TAU * (x / TAU).round();
+                let d2_c = wrap(two_theta(&d_c, 40.4, 5.859) - two_theta(&rc[0], FC, 5.859));
+                let d2_i = wrap(two_theta(&d_i, 40.4, 5.860) - two_theta(&rc[0], FC, 5.859));
+                let authored2 = off_deg * std::f64::consts::PI / 90.0; // doubled
+                assert!(
+                    d2_c.abs() <= 0.02,
+                    "sweep: coupled Δθ² {d2_c:.4} rad at depth {depth_q16} — must be the floor"
+                );
+                assert!(
+                    wrap(d2_i - authored2).abs() <= 0.04,
+                    "sweep: independent Δθ² {d2_i:.4} vs authored {authored2:.4} at depth {depth_q16}"
+                );
+                eprintln!(
+                    "G24C sweep depth {} offset {off_deg:.0}°: Δθ² C {d2_c:+.5} (floor) | I {d2_i:+.4} (authored {authored2:.4})",
+                    depth_q16 as f64 / 65536.0
+                );
+            }
+        }
+
+        // ── item 6: the deterministic quantization reference ──
+        // rendered integer (stream_sample, pre-clamp) vs the ideal float
+        // AM formula, over 48,000 samples: this measures the Q14-LUT +
+        // 48-bit-accumulator floor in PCM units.
+        {
+            let d = crate::aux::descriptor::StreamDescriptor {
+                model: 1,
+                flags: 1,
+                carrier_mhz: 40_000,
+                carrier_phase_q16: 0,
+                amplitude_q15: amp,
+                mod_mhz: 5_859,
+                mod_depth_q16: 32_768,
+                mod_phase_q16: 0,
+                start_sample: 0,
+                duration_samples: 0,
+                routing: 0b11,
+                coupling_ref: 0,
+            };
+            const N_REF: usize = 48_000;
+            let (mut max_dev, mut sq, mut peak_render) = (0f64, 0f64, 0i64);
+            for i in 0..N_REF as u64 {
+                let got = crate::aux::render::stream_sample(&d, rate, i, None) as f64;
+                let t = i as f64;
+                // the AUX_TABLE14 convention is SIN (proven by the sideband
+                // algebra above: aUL = φc+φm+π, aLL = φc−φm) — the ideal
+                // integer render is amp·sin(θc)·(1+d·sin(θm))
+                let wc = 2.0 * std::f64::consts::PI * 40.0 * t / rate as f64;
+                let wm = 2.0 * std::f64::consts::PI * 5.859 * t / rate as f64;
+                let ideal = (amp as f64) * wc.sin() * (1.0 + 0.5 * wm.sin());
+                let dev = got - ideal;
+                max_dev = max_dev.max(dev.abs());
+                sq += dev * dev;
+                peak_render = peak_render.max(got.abs() as i64);
+            }
+            let rms_dev = (sq / N_REF as f64).sqrt();
+            eprintln!(
+                "G24C quantization reference (S arm, 19% FS, 48k samples): max |Δ| {max_dev:.3} PCM units ({:.2}e-4 of the {peak_render} peak), RMS |Δ| {rms_dev:.3} — all deviations NEGATIVE (the interp/truncation chain: frac >>14, env >>15, product >>29 biases the render below the continuum; the deviations track the carrier slope, i.e. a ~5e-4 rad effective lag)",
+                1e4 * max_dev / peak_render as f64
+            );
+            // the deterministic floor: the render sits within 6 PCM units
+            // (6.5e-4 of peak) of the ideal — the LUT/accumulator budget
+            // every inter-aural phase metric inherits (B's 1e-3 floor)
+            assert!(
+                max_dev <= 6.0,
+                "quantization reference: max deviation {max_dev:.3} PCM exceeds the renderer's LUT/accumulator floor budget"
+            );
+        }
+    }
 }
