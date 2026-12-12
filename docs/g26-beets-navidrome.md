@@ -261,3 +261,9 @@ fetch) re-verifies rather than re-authors.
     required by the work order's isolation rule; the production Navidrome
     deployment precondition (the gate charter's environment section)
     remains for a future library-scale run on the real stack.
+- **2026-12-12 — G26 ACCEPTED by the owner, receipts frozen**: the closure
+  commit and transport receipts verified in the public repository; no wire,
+  grammar or crate changes (published 0.13.0 stands). The gate's receipts
+  (commit chain above) are frozen as the interoperability record, with its
+  limitations table as the next development boundary. Continuation opens as
+  **G27 (operational music-library qualification)** — docs/g27-library-ops.md.
