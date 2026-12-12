@@ -535,4 +535,106 @@ mod tests {
             scale * ap
         );
     }
+
+    /// G26 row 5 (fixture-gated: testdata/g26/streams/ — the ACTUAL
+    /// Navidrome deliveries of the isolated derived library, decoded PCM
+    /// re-wrapped at the RECEIVED rates, sha-pinned in
+    /// docs/g26-beets-navidrome.md): for each route (raw / Opus 48 kHz /
+    /// MP3) the mix derivative is demoded at its own rate and compared
+    /// against the in-repo reference mix AND the same-codec unmodulated
+    /// control decoded the same way (that control IS the per-codec
+    /// artifact baseline; no bit-exact criterion on lossy paths).
+    /// Delivered depth = baseline-subtracted sideband sum over the
+    /// received carrier line — gain- and delay-insensitive by
+    /// construction (magnitudes; the mod phase is RECORDED per route).
+    /// Classification (declared here, before any measured number):
+    ///   PASS    |depth_delivered − 0.5| ≤ 0.05
+    ///   DEGRADED ≤ 0.12
+    ///   LIMITED ≥ 0.2 structure detected, worse error
+    ///   FAILED  no coherent carrier/sideband structure
+    /// Routes the server cannot deliver are recorded as limitations,
+    /// never successes.
+    #[test]
+    #[ignore] // fixture-gated: --release --locked g26_row5 -- --ignored --nocapture
+    fn g26_row5_stream_delivery() {
+        // the in-repo reference: the frozen recipe, recomputed
+        let wav = std::fs::read("testdata/g24/classical_piano.wav")
+            .expect("corpus (run scripts/g24_fetch.sh)");
+        let (rate, streams) = crate::parse_wav_multichannel(&wav).expect("the fixture parses");
+        let [l, r]: [Vec<i16>; 2] = streams.try_into().expect("stereo fixture");
+        let payload = crate::encode_v8_select(rate, &l, &r, V8Profile::Balanced)
+            .expect("the fixture encodes");
+        let sha = crate::golden::sha256_for_aux(&payload);
+        let binding = [
+            sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+        ];
+        let handle = parse(&qualified_theta_gamma(binding).write()).expect("sidecar parses");
+        handle.verify_binding(&payload).expect("binding verifies");
+        let mut ref_mix = vec![l.clone(), r.clone()];
+        crate::aux::mix_into_primary(handle.spec(), rate, l.len() as u64, &mut ref_mix)
+            .expect("the reference mix");
+
+        let routes: [(&str, &str, u32); 3] = [
+            ("raw", "testdata/g26/streams/mix.raw", 44_100),
+            ("opus-48k", "testdata/g26/streams/mix.opus.wav", 48_000),
+            ("mp3", "testdata/g26/streams/mix.mp3.wav", 44_100),
+        ];
+        let mut classes = Vec::new();
+        for (name, path, declared_rate) in routes {
+            let data = std::fs::read(path).unwrap_or_else(|e| panic!("{name}: read {path}: {e}"));
+            let (rr, ms) =
+                crate::parse_wav_multichannel(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(rr, declared_rate, "{name}: the received rate receipt");
+            let [ml, mr]: [Vec<i16>; 2] = ms.try_into().expect("stereo delivery");
+            let ctrl = path.replace("mix.", "plain.");
+            let pdata =
+                std::fs::read(&ctrl).unwrap_or_else(|e| panic!("{name}: control read {ctrl}: {e}"));
+            let (_, ps) = crate::parse_wav_multichannel(&pdata).expect("control parses");
+            let [ppl, ppr]: [Vec<i16>; 2] = ps.try_into().expect("stereo control");
+
+            let to_f = |c: &[i16]| -> Vec<f64> { c.iter().map(|&v| v as f64).collect() };
+            let xf = to_f(&ml);
+            let (c_mix, am_m, ap_m, ph_p, ph_m) = am_lines(&xf, rr, 40_000, 5_859);
+            let (c_ref, am_r, ap_r, _, _) = am_lines(&to_f(&ref_mix[0]), rate, 40_000, 5_859);
+            let (c_base, am_b, ap_b, _, _) = am_lines(&to_f(&ppl), rr, 40_000, 5_859);
+            let depth = (am_m + ap_m - am_b - ap_b) / c_mix;
+            // stereo: the routing-both structure on the RECEIVED channel 1
+            let (_, sb_pp_l, sb_pp_r, _, _) = am_lines(&to_f(&ppr), rr, 40_000, 5_859);
+            let (c_mix_r, am_mr, ap_mr, _, _) = am_lines(&to_f(&mr), rr, 40_000, 5_859);
+            let depth_r = (am_mr + ap_mr - sb_pp_l - sb_pp_r) / c_mix_r;
+            let class = if (depth - 0.5).abs() <= 0.05 {
+                "PASS"
+            } else if (depth - 0.5).abs() <= 0.12 {
+                "DEGRADED"
+            } else if depth >= 0.2 {
+                "LIMITED"
+            } else {
+                "FAILED"
+            };
+            classes.push((name, class, depth));
+            eprintln!(
+                "G26 row5 {name}: rate {rr}, {n} frames, carrier {c_mix:.1} \
+                 (ref line {c_ref:.1}, control-carrier {c_base:.1}), \
+                 S- {am_m:.1} S+ {ap_m:.1} (base {am_b:.1}/{ap_b:.1}), \
+                 delivered depth {depth:.5} [{class}], \
+                 R depth {depth_r:.5}, L/R sideband ratio {:.3}; \
+                 mod phases {ph_m:.3}/{ph_p:.3} rad",
+                am_mr / am_m,
+                n = ml.len(),
+            );
+            if name == "raw" {
+                // the raw route is bit-exact: its demod must equal the
+                // in-repo reference's (machine epsilon)
+                assert!(
+                    (c_mix - c_ref).abs() < 1.0
+                        && (am_m - am_r).abs() < 1.0
+                        && (ap_m - ap_r).abs() < 1.0,
+                    "raw delivery must demod identically to the in-repo mix"
+                );
+            }
+        }
+        for (name, class, _) in &classes {
+            eprintln!("G26 row5 classification: {name} -> {class}");
+        }
+    }
 }

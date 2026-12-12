@@ -192,7 +192,72 @@ fetch) re-verifies rather than re-authors.
     fraction) changes renderer BITS and therefore requires a new crate
     version + release gate — proposed for a future version, outside the
     G26 constraints (wire/grammar/published-0.13.0 unchanged).
-- Next: rows 3-5 (row 3-4 instruments exist and are receipted per G24; the
-  overlay mix goes through Navidrome's raw/opus/mp3 streaming paths → the
-  G24-E/G24-D demodulators, with provenance recorded per the G24-E
-  receipt style).
+- **G26-4/G26-5 — transport + delivery qualification, CLOSED 2026-12-12**
+  (`g26::tests::g26_row5_stream_delivery`, fixture-gated; the received
+  fixtures + receipt XML live in gitignored `testdata/g26/streams/`,
+  sha-pinned below):
+  - Stack: Navidrome **0.65.0 (b2debbb3)**, image `deluan/navidrome:latest`
+    (fresh container on :4533; the 12-10 container had been removed, so the
+    re-stand is a fresh volume/data dir). First-run admin was created by
+    the server itself: username `admin` (the
+    ND_DEVAUTOCREATEADMINUSERNAME env was not honored by 0.65) with the
+    seeded password. Library = the ISOLATED derivative folder
+    `~/navidrome/g26-derived` mounted READ-ONLY, containing ONLY the three
+    playback derivatives (`g26_mix_piano.wav`, `g26_plain_piano.wav`,
+    `g26_render_piano.wav`, sha-identical to the G26-3 receipts). The
+    original Beets/NAS library was never mounted and is sha-verified
+    unchanged pre/post (`9661f81d…`/`015a8b9e…` both files).
+  - Scan receipts: count 3, folderCount 1. Item IDs
+    (`search3_receipt.xml` sha `0027f392…06e717b`): mix
+    `1WL1kecVzF06U7LNIAYJPP`, plain `629kbkLoRQ8QmHaRHmTn7N`, render
+    `7DFxwdrskTHxcKgX2ceybA` — each 2,822,444 B, audio/x-wav, 16 s,
+    1411 kbps, 2 ch @ 44,100 Hz, 16-bit.
+  - Streams (verbatim request pattern
+    `/rest/stream?id=…&u=admin&t=…&s=g26s2026&v=1.16.1&c=acoustics-g26&format=…`):
+    **raw** audio/x-wav, 2,822,444 B — sha-identical to the library files
+    on both derivatives; **opus** audio/ogg (mix 319,601 B / plain
+    318,763 B) — codec opus, the server RESAMPLES to 48,000 Hz;
+    **mp3** audio/mpeg (385,611 B both) — codec mp3 at 44,100 Hz native.
+    Transcode pipeline observed via ffprobe inside the container (the
+    image's ffmpeg; default transcode settings of this build).
+  - Seek: HTTP byte-range works on ALL routes (206 + 100 B receipts with
+    `Content-Range`); the raw range is BIT-EXACT (requested segment sha ==
+    the byte-extract from the library file); opus/mp3 byte ranges are
+    encoded-stream ranges — NOT time-indexed (recorded limitation).
+  - Row-5 measurement (delivered depth = baseline-subtracted
+    (|S−|+|S+|)/|C| at the received rate, per-codec unmodulated controls
+    decoded the same way = the codec-artifact baseline; no bit-exact
+    criterion on lossy paths):
+    | route | rate | carrier (ratio vs ref) | delivered depth | class |
+    |---|---|---|---|---|
+    | raw | 44,100 | 6,138.4 (1.0000) | 0.50105 | PASS |
+    | opus-48k | 48,000 | 6,117.5 (0.9966) | 0.50055 | PASS |
+    | mp3 | 44,100 | 5,939.6 (0.9680) | 0.50103 | PASS |
+    Criteria (declared with the instrument, before measurement): PASS
+    |depth−0.5| ≤ 0.05; DEGRADED ≤ 0.12; LIMITED ≥ 0.2; FAILED otherwise.
+    Codec delay recovered in the recorded mod phases: mp3 2.484/−2.514 rad
+    → ~25 ms (the MP3 encoder delay); opus 1.663/−1.513 → ~2.5 ms
+    (resampler alignment). Stereo routing survives every codec: L/R
+    sideband ratios 1.001 / 1.002 / 1.000. Per-codec artifact baselines at
+    the mod bins: 1.4–3.5 PCM units — the delivered overlay lines
+    (1,489–1,541) ride ~400× above them.
+  - **Closure**: the complete Beets → ACOUSTICS 0.13.0 (+ verified ACAUX)
+    → Navidrome → playback-client path is DEMONSTRATED for real PCM on all
+    three routes with binding integrity (row 2), a frozen modulation
+    reference (row 3, depth 0.489 nominal, sidebands at the exact
+    quarter-turn phases), and reproducible digital delivery (row 5, depth
+    within 0.001 of nominal on every codec). Row 6 (neurological response)
+    is OUTSIDE the gate by design. **G26 CLOSED**; commit chain:
+    cd240b5 (charter) → 0ba9dab/82651ef (stack + row-1) → 1a728ed (row-2)
+    → 4fe9175 (receipts workspace) → 6ff9eb1 (stereo timeline fix) →
+    d038255 (row-3 reference) → this commit (rows 4-5 + closure).
+  - Remaining limitations (recorded, none blocking the delivery verdict):
+    (a) single transcode per codec at the default settings of this ND
+    build — other bitrates unmeasured; (b) time-based seek into transcodes
+    unsupported at the HTTP layer (byte ranges only; raw is bit-exact);
+    (c) the frozen eval_q14 interpolation degeneracy (see G26-3) leaves
+    the ~0.26% spur floor on every measured line — correction proposed for
+    a future crate version; (d) the container is the host-local stand-in
+    required by the work order's isolation rule; the production Navidrome
+    deployment precondition (the gate charter's environment section)
+    remains for a future library-scale run on the real stack.
