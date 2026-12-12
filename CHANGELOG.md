@@ -5,6 +5,23 @@ Format based on Keep a Changelog; versioning is SemVer.
 
 ## [Unreleased]
 
+### Binding fix (G26): the stereo timeline counts frames
+
+`AuxHandle::verify_binding` had derived the stereo primary's timeline from
+SUMMED channel lengths (2N frames for an N-frame stereo payload), while the
+spec's schedule bounds (`0..=primary_sample_count`, spec §3) and the
+normative renderer count per-channel frames — `aux render` could emit a
+32 s auxiliary WAV for a 16 s stereo source, and a schedule could validate
+past the primary's true end. The v8 path now reports the decoded first
+channel's length after an equal-lengths check (empty or unequal channel
+sets reject with explicit messages); the v7 mono path is unchanged. The
+schedule bound stays the spec's inclusive `0..=primary_sample_count`: a
+schedule starting BEYOND the primary's frames rejects; one starting AT the
+frame count validates but renders nothing. No
+wire or grammar change; the qualified row-2 payload/sidecar bytes are
+unchanged. Regression pinned by the always-on
+`g26_stereo_timeline_counts_frames` plus the re-run G26 row-2 receipts.
+
 ### CLI (G26): stereo library input — no wire or grammar change
 
 `acoustics benchmark` now accepts stereo 16-bit PCM WAV input (real

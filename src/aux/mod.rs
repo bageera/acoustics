@@ -66,9 +66,26 @@ impl AuxHandle {
         if digest[..8] != self.spec.binding {
             return Err("aux binding: mismatched primary payload".to_string());
         }
-        // dimensions: v8 first, then the historical v7 grammar
+        // dimensions: v8 first, then the historical v7 grammar. The
+        // timeline unit is FRAMES (the renderer's index `i` addresses the
+        // primary's per-channel timeline at `rate` — the G24 instruments
+        // and the spec's `0..=primary_sample_count` schedule bounds both
+        // count per-channel frames): a stereo primary of N frames has N
+        // timeline positions, never the 2N of summed channel lengths.
         let dims = match crate::decode_v8(primary_file) {
-            Ok((rate, chans)) => (rate, chans.iter().map(|c| c.len()).sum()),
+            Ok((rate, chans)) => {
+                let Some(first) = chans.first() else {
+                    return Err("aux binding: no decoded channels".to_string());
+                };
+                if let Some(bad) = chans.iter().find(|c| c.len() != first.len()) {
+                    return Err(format!(
+                        "aux binding: unequal channel lengths ({} frames vs {})",
+                        first.len(),
+                        bad.len()
+                    ));
+                }
+                (rate, first.len())
+            }
             Err(_) => {
                 let (rate, samples, _) = crate::decode_payload(primary_file)?;
                 (rate, samples.len())
