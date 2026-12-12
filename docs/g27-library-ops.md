@@ -78,6 +78,53 @@ derivatives → production-style Navidrome library → actual clients
   `OpenGoldbergVariations`, CC0-1.0, 24-bit FLAC, Aria + 30 variations +
   Aria da Capo). Gate A plans a ~12-track ingested subset through Beets
   (piano-solo continuity with the qualified G24/G26 piano precedent).
-  The 24→16-bit decode step (the CLI's input contract is 16-bit PCM WAV)
-  is a gate-A deliverable with its receipts: the decode command, the
-  dither/truncate choice and both measurements recorded, never hidden.
+- **Gate A — ALBUM INGEST, receipted 2026-12-12** (fetch recipe
+  `scripts/g27_fetch.sh` + decode recipe `scripts/g27_decode.sh`, both
+  idempotent and hash-locked; the 12-track selection is the owner decision
+  recorded above):
+  - Fetch: 12 files from the archive.org item, **581,015,123 B total,
+    byte-exact against the item's advertised sizes** (the archive's own
+    length receipt), per-track sha256s pinned in `scripts/g27_fetch.sh`
+    and re-verified (12/12 OK on the idempotency probe; the repo carries
+    the recipe + hashes, never the bytes).
+  - Bit-format receipts (per track, through the container ffmpeg):
+    the FLACs are **96 kHz / 24-bit FLAC** (the embedded cover art rides
+    as stream 0; the audio stream decodes 2 ch @ 96,000 — frame arithmetic
+    matches the declared durations exactly, e.g. Aria 299.52 s ⋅ 96,000 ⋅
+    4 B = 115,015,974 B).
+  - The 24→16 decode measurement: an LSB census on the master shows the
+    lowest 8 bits are ALWAYS ZERO in the Aria's opening 10 s — yet
+    Variatio 4 carries genuine 24-bit content (nonzero low bytes) — so
+    the drop to 16 bits is lossy ON REAL CONTENT and both candidates are
+    receipted, per the charter: the ffmpeg default
+    (plain truncate) and `-dither_method triangular` — 24 WAVs,
+    1,602,424,244 B, 12+12 hash-pinned and idempotent (24/24 OK). Rates
+    stay at 96 kHz (no resampling: an SRC would make the decode-vs-
+    original reconstruction unmeasurable).
+  - **The quantization rule is measured, not assumed**: over 13,166,080
+    aligned samples of Variatio 4, the s16 output equals
+    `s24 >> 8` (arithmetic floor shift) with **0 mismatches** — the
+    ffmpeg default conversion is EXACTLY a low-8-bit truncation (floor,
+    no dither, no rounding); the dither variant is hash-distinct by
+    construction. The truncate variant is therefore bit-reconstructable
+    FROM THE 16-BIT WAV only in the forward sense; the archive's
+    reversibility target stays the decoded WAV (G26's contract).
+  - Storage standing (gate B inputs, measured here as a side effect):
+    FLAC 24/96 originals 563 MB → 16-bit WAV derivatives 764 MB each —
+    the RAW-decoded WAV is BIGGER than its FLAC master (the first
+    economics row; the ACOUSTICS payload compression comparison is gate
+    B's next measurement).
+  - Beets ingest (an ISOLATED gate library so the G26 catalog is touched
+    by nothing): `BEETSDIR=~/navidrome/g27` with its own
+    `g27.blb` + `directory: ~/navidrome/g27-originals`, `copy: no`
+    (in-place import), `beet import -A -q` → **12 items, one album** —
+    artist "Kimiko Ishizaka", album 'J.S. Bach: "Open" Goldberg
+    Variations, BWV 988 (Piano)', original track numbers PRESERVED
+    (01/02/05/07/10/11/17/19/21/26/30/31 — the album's real numbering,
+    not 1..12), durations + ~2.2 Mbps 24-bit rates receipted. The G26
+    library DB and its config are sha-verified UNCHANGED
+    (`beets.blb 8bcb37df…`, config `0dcba6d9…`).
+  - The archive/derivative VARIANT choice (truncate vs dither) is
+    deferred to gate B's measured encode economics by the charter; both
+    trees stand receipted (`~/navidrome/g27-derivatives/wav16-trunc/`,
+    `wav16-dither/`).
