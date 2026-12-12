@@ -1,77 +1,60 @@
 #!/usr/bin/env bash
-# G27-A decode receipts: 24-bit FLAC -> 16-bit WAV, BOTH variants
-# (plain truncate = the ffmpeg default s24->s16 = EXACT arithmetic >>8 of
-# the 24-bit value, and triangular-dither). Decodes run through the
-# navidrome container's ffmpeg (the host has none): ffmpeg -i in -map_metadata 0
-# [dither] -c:a pcm_s16le -f wav out. Rates stay 96 kHz (no resampling —
-# an SRC would make reconstruction vs the original unmeasurable). The
-# hashes below are the re-verification targets (gate F idempotency).
+# G27-A decode receipts: 24-bit FLAC -> 16-bit WAV, BOTH variants.
+# The container ffmpeg decodes to RAW s16le (canonical wrapping is done by
+# scripts/g27_wrap.py — the wav muxer's EXTENSIBLE streaming header is
+# rejected by the classic-PCM parse, the G24-E lesson). Rates stay 96 kHz
+# (no resampling). Variants: plain truncate (ffmpeg default; the exact
+# s24>>8 rule measured in the gate doc) and triangular dither.
+# The hashes are the re-verification targets (gate F idempotency).
 set -euo pipefail
-FFMPEG="docker exec -i navidrome-g26 ffmpeg -v error"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="${1:-$HOME/navidrome/g27-originals/flac24}"
 OUT="${2:-$HOME/navidrome/g27-derivatives}"
-receipt() {
-    local short="$1" variant="$2" sha="$3" bytes="$4" dither="$5"
-    local dir="$OUT/wav16-$variant"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+decode_one() {
+    local short="$1" dither="$2" flacsha="$3" bytes="$4" sha="$5" got
+    ( cd "$SRC" && shasum -a 256 --check <<< "$flacsha  $short.flac" >/dev/null )
+    local dir
+    if [[ -n "$dither" ]]; then dir="$OUT/wav16-dither"; else dir="$OUT/wav16-trunc"; fi
     local out="$dir/$short.wav"
     mkdir -p "$dir"
     if [[ -f "$out" ]]; then
-        local have; have=$(stat -f%z "$out")
-        [[ "$have" == "$bytes" ]] || { echo "REGENERATE $out (size $have != $bytes)"; rm -f "$out"; }
+        got=$(stat -f%z "$out")
+        [[ "$got" == "$bytes" ]] || { echo "REGENERATE $out"; rm -f "$out"; }
     fi
     if [[ ! -f "$out" ]]; then
-        $FFMPEG -i "$SRC/$short.flac" -map_metadata 0 ${dither}-c:a pcm_s16le -f wav pipe:1 < "$SRC/$short.flac" > "$out"
+        docker exec -i navidrome-g26 ffmpeg -v error -i pipe:0 \
+            ${dither:+-dither_method $dither }-c:a pcm_s16le -f s16le pipe:1 \
+            < "$SRC/$short.flac" > "$TMP/$short.pcm"
+        python3 "$HERE/g27_wrap.py" "$TMP/$short.pcm" "$out" 96000 2 >/dev/null
     fi
-    local got; got=$(shasum -a 256 "$out" | cut -d' ' -f1)
+    got=$(shasum -a 256 "$out" | cut -d' ' -f1)
     [[ "$got" == "$sha" ]] || { echo "SHA MISMATCH $out"; exit 1; }
-    echo "$short/$variant OK ($bytes B)"
+    echo "$out OK ($bytes B)"
 }
-receipt "aria" "trunc" "c92760268d5a751bd2fbee800860581ebdf1eadd115fb759a5987cebfff45f49" "115015974" \
-  ""
-receipt "aria" "dither" "8d1d789de2c62be202fdbecb748480ab1e958b2ad606e0a652050ba2a343b8f0" "115015974" \
-  "-dither_method triangular "
-receipt "var-01" "trunc" "d81a3812c58c62e1f5a97b3b59dad2d6159a44a3648e200b04d1a724252ebbba" "44339510" \
-  ""
-receipt "var-01" "dither" "64540b9ff2ae0ad932b442a0d8e2ee511e6f764ba231cc55d94af313d91f4502" "44339510" \
-  "-dither_method triangular "
-receipt "var-04" "trunc" "bbd82679fede49b112a89bfc87f0efa17ec1f9a17421d31cb1cfb77fc022d897" "26332470" \
-  ""
-receipt "var-04" "dither" "cbf554f4fc8316c3d3c8e04dd0dcd8fdeb68015f81b0961e323ff4a70a8a8a4c" "26332470" \
-  "-dither_method triangular "
-receipt "var-06-canon2" "trunc" "15591be4087050851f6c36c95c1b0a4865539ffd47c46ea297acf02ae3df048e" "37668170" \
-  ""
-receipt "var-06-canon2" "dither" "4135e10e4a598197d11b5f940819d57875acff5226170425f97c9af3affcb810" "37668170" \
-  "-dither_method triangular "
-receipt "var-09-canon3" "trunc" "15b14daf918c5b370793002b6dec9060e3b992832ed507f6d9098f221460a49f" "48476486" \
-  ""
-receipt "var-09-canon3" "dither" "3e6a44982f6fb7930863af0490dd0768fdc44fc9c713a8fbebff3d0b5d15a420" "48476486" \
-  "-dither_method triangular "
-receipt "var-10-fughetta" "trunc" "7c69f8ef23e5c78cdfa40a2ba65fd4580b9adaf7814d9f5727f39b52b4976291" "40607042" \
-  ""
-receipt "var-10-fughetta" "dither" "0d2a3ef8a864824da077500501561195cb7329690ee654fdd38b6586af7efae3" "40607042" \
-  "-dither_method triangular "
-receipt "var-16-overture" "trunc" "7d1876298416751cc65f7841ae5ccbdde9b5e03216266025268dc99756183d80" "72448318" \
-  ""
-receipt "var-16-overture" "dither" "c0591a8892a72c2ae1d12f5444fcfca9bc9fc42c29832a9c270b8fc0f32a2dc5" "72448318" \
-  "-dither_method triangular "
-receipt "var-18-canon6" "trunc" "f401df7a6102621138d9ad96d6428bac5d3ae890de450cdf0160d0da401689ac" "41963846" \
-  ""
-receipt "var-18-canon6" "dither" "97f148a64f3c92824b2aac62db096e3b168637579ab0003d2a9bf6e4c32ce1ce" "41963846" \
-  "-dither_method triangular "
-receipt "var-20" "trunc" "b9e195c0079f7bc19806a66450fbff98c2e68ca47fe3563bb38af171dfa3e0e6" "48092472" \
-  ""
-receipt "var-20" "dither" "a8025d1361ff19a4333573a1c01989c99ec54bc532954c9b3d91ab6df012acf8" "48092472" \
-  "-dither_method triangular "
-receipt "var-25" "trunc" "229ec84dc9d94addbb33f96c074770d702515da34cefe44b60665498e365743f" "214390072" \
-  ""
-receipt "var-25" "dither" "94a976e69ffe62e679227a33d824bc6146d687d281de2fb207fdd160231683a5" "214390072" \
-  "-dither_method triangular "
-receipt "var-30-quodlibet" "trunc" "a28c91f2dc7d71693164bc611997dbb70d35b6133e727c436dfd9f785b63474b" "46546242" \
-  ""
-receipt "var-30-quodlibet" "dither" "30cb18b5d085e96312859108104999ac618baaf5f7bc47311cfac683bf718085" "46546242" \
-  "-dither_method triangular "
-receipt "aria-da-capo" "trunc" "9084778230e882b0c84b7bde948283c6784051622542b8cc2a1997e53f4ffd55" "65331520" \
-  ""
-receipt "aria-da-capo" "dither" "45ce10055c4dc26b464f6ba69511e55a22cfee09ff455b537f7da68e02e1771a" "65331520" \
-  "-dither_method triangular "
+decode_one "aria" "" "ea6b2443f39a017ca9ca7306287a02c0e6df078c711b0a5dbe33adcb2784d89f" "115015680" "9c60524996934c1247097b9a5e3a8a8113fe80a4ff9ade7a18fea23759df434b"
+decode_one "aria" "triangular " "ea6b2443f39a017ca9ca7306287a02c0e6df078c711b0a5dbe33adcb2784d89f" "115015680" "3ae1da141e71c808b0b841b13d2e9c58fa59c09e2b286a97b3964366ab123db1"
+decode_one "var-01" "" "5c1bd5952691c2ebc8b5bdc0b47158df490ee8579b90977019db7fb59548b7ca" "44339200" "ea683769c1f7b0c1f6101356c80d8044a2ffb18d482bf749a2affad469212de1"
+decode_one "var-01" "triangular " "5c1bd5952691c2ebc8b5bdc0b47158df490ee8579b90977019db7fb59548b7ca" "44339200" "295cd7e0b1317c45e9f08dc5bb3db7638196feaa0955dd24d054e1ea1566c13a"
+decode_one "var-04" "" "d544334f6f23133caa930e3654d1ebc46f0c1d3e31e6fb382d915f2bd3d1397d" "26332160" "cd20be6c4eecff0421697a775e454e01490e92d9f5721787302f7d74943d23d8"
+decode_one "var-04" "triangular " "d544334f6f23133caa930e3654d1ebc46f0c1d3e31e6fb382d915f2bd3d1397d" "26332160" "b454286e034a6cae6cec439e992163fcdac8e4a71052cdf637fc57cc32924cb7"
+decode_one "var-06-canon2" "" "02e9018f02bba4342b0747430ebcdba1bcd17ac79d542e77f4f0d2988a9ab9b5" "37667840" "b96bf3b27045cbef67846b43560495f268a09419bbb80a237b974faa1d6ec89f"
+decode_one "var-06-canon2" "triangular " "02e9018f02bba4342b0747430ebcdba1bcd17ac79d542e77f4f0d2988a9ab9b5" "37667840" "edc30caed965b5cc21abe4794d53884e0ef73c81ef99b2e9f2978dbdb1ffd708"
+decode_one "var-09-canon3" "" "27f22b09ad1c806b08cfa27a3853c46e48841d2c55cebea32abdec4e00e3d2f3" "48476156" "5cb44b9715bc6d6d94378ac043fda1d9230841d0681beca1a813e210e2f264ec"
+decode_one "var-09-canon3" "triangular " "27f22b09ad1c806b08cfa27a3853c46e48841d2c55cebea32abdec4e00e3d2f3" "48476156" "ee2a5cdbb7916ff73d57b20132592032190039948ffb108b44a6391ce2f92caf"
+decode_one "var-10-fughetta" "" "44569853c0e6cebd3ed6f64551fc6634974d902dadee0d673f2716d39510bf55" "40606720" "c6d3e4dc0ba40962413f391c11be675d40e91a7e1c326bca3ac07861ec215015"
+decode_one "var-10-fughetta" "triangular " "44569853c0e6cebd3ed6f64551fc6634974d902dadee0d673f2716d39510bf55" "40606720" "83c54867fe68d0e62c260336d39c6bf40c21db9c0d25435ec0dc2e39aa29c77a"
+decode_one "var-16-overture" "" "b25796a2e71d389fcd05327e7b73e43df2e7150917c4443316d19a57311d1fec" "72447996" "2f64680421effa7d10a15a1b191c444ad1921327f4020681c99e3e454533e728"
+decode_one "var-16-overture" "triangular " "b25796a2e71d389fcd05327e7b73e43df2e7150917c4443316d19a57311d1fec" "72447996" "4b7e9204a6f59f82a5566f80f94950a16c493af7d3b853b9b93a197d0ac26c9c"
+decode_one "var-18-canon6" "" "1d85c11273f1740dace622a5ed25713076e75e317cbe57e5c1b39209330c32d0" "41963516" "b50a04f72667f222522f2e100084a5d07fcf00954813149868c924890960d5ad"
+decode_one "var-18-canon6" "triangular " "1d85c11273f1740dace622a5ed25713076e75e317cbe57e5c1b39209330c32d0" "41963516" "5ef7cccbb9e18e669ce0eea5a812cdf508d89633da7419b708e3be58daa5665d"
+decode_one "var-20" "" "8b11859c17d9c35988bcd5a9a356968666a97ec2d777ad4183175620286b7433" "48092160" "41952887ca24dfb057b72a542d1d60879546f24468f07cc33fd37ccfdefced4d"
+decode_one "var-20" "triangular " "8b11859c17d9c35988bcd5a9a356968666a97ec2d777ad4183175620286b7433" "48092160" "4c90e5e315bc9a2dc82b5daf1bf7eff989e95646dcd498d44ba4d3947c32cef0"
+decode_one "var-25" "" "970b8da9bc193934983bc3cd265e10331a32c7c10e9f2c9041a6915cb7342d1f" "214389760" "f09863a22edb59bcd605ede6ce3a51b6954efa6a6a8df616630d73bab1a1b18a"
+decode_one "var-25" "triangular " "970b8da9bc193934983bc3cd265e10331a32c7c10e9f2c9041a6915cb7342d1f" "214389760" "55e3de8307d39930db2c4fd50df0a8c9eb0d1da52877db6b176ed9f041e9c1a2"
+decode_one "var-30-quodlibet" "" "11340533eb435da68e0f7e5e1a4babab1678340bd430213dfe87fbfc0302e0b7" "46545920" "c6a3872a3258cbbe7f2180468add9c561f1ae3af94d3fe8c0b4340267b3c7352"
+decode_one "var-30-quodlibet" "triangular " "11340533eb435da68e0f7e5e1a4babab1678340bd430213dfe87fbfc0302e0b7" "46545920" "042600e77b5da0d6769e26f5d8b4c723c18a95ab7016f9dad0f123f6b7b3ffd7"
+decode_one "aria-da-capo" "" "f5cab0de2e2d9055442d4af8fcacea2c30deb3a9456b7f40ce70c812395f0758" "65331208" "07b4d0f5af8e181874bbcd65a1d41e93a676b1d1933c92ebf1fa393f5c83e1b2"
+decode_one "aria-da-capo" "triangular " "f5cab0de2e2d9055442d4af8fcacea2c30deb3a9456b7f40ce70c812395f0758" "65331208" "b44889c5b55d583371fd0fde79fe54d4e1cee9ea9be284bee83e9153480a7340"
 echo "G27-A decode receipts complete"
