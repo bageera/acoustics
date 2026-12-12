@@ -73,3 +73,11 @@ derivatives → production-style Navidrome library → actual clients
   phase"). Nothing measured yet; gates A–G each land receipts in this doc
   per the G-series convention (measured receipts + hashes + honest
   negatives; no gate loosened until its criterion holds).
+- 2026-12-12: **gate A album DECIDED by the owner: the Open Goldberg
+  Variations — Kimiko Ishizaka, Bach BWV 988** (archive.org item
+  `OpenGoldbergVariations`, CC0-1.0, 24-bit FLAC, Aria + 30 variations +
+  Aria da Capo). Gate A plans a ~12-track ingested subset through Beets
+  (piano-solo continuity with the qualified G24/G26 piano precedent).
+  The 24→16-bit decode step (the CLI's input contract is 16-bit PCM WAV)
+  is a gate-A deliverable with its receipts: the decode command, the
+  dither/truncate choice and both measurements recorded, never hidden.
