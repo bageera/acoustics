@@ -188,3 +188,49 @@ derivatives → production-style Navidrome library → actual clients
     retention policy — 801 MB of WAV derivatives vs on-demand
     regeneration from the archive (≈1 s/track measured above) and vs
     FLAC-wrapped derivatives (gate D) are the open rows.
+- **Gate C — METADATA PRESERVATION, receipted 2026-12-12** (Beets remains
+  the metadata authority; ACOUSTICS/ACAUX gained NO metadata grammar —
+  the derivatives carry STANDARD ID3-in-WAV text frames and a provenance
+  frame; the gate library is the isolated `~/navidrome/g27` BEETSDIR):
+  - **Authoritative metadata source**: the masters' own FLAC Vorbis
+    comments (TITLE/ARTIST/ALBUM/ALBUMARTIST/TRACKNUMBER/DATE/ISRC),
+    parsed and receipted (`/tmp/g27c_vorbis.json` in the session
+    workspace; per-track values carried in the tag builds). The masters
+    themselves are the gate-A beets catalog (items 1–12) — the
+    original-playback record IS the masters' catalog, so the
+    library/original WAV tree was NOT imported again (beets correctly
+    dedupes identical album identities; the tagged WAV copies stand on
+    disk as the derivative artifacts awaiting gate D's format choice).
+  - **Derived playback library**: the 12 overlay-mixed WAVs re-wrapped
+    with the masters' exact text + the `[G27 overlay-mixed]` album
+    suffix + `G27_PROVENANCE` frames (payload sha256 chain + the 60 B
+    sidecar + the source master sha), added through beets' own library
+    API (`beets 2.15` at DB `g27.blb`): **24 items, 2 albums** — 12
+    masters + 12 overlay-mixed; **track numbers preserved exactly**
+    (01/02/05/07/10/11/17/19/21/26/30/31), **titles NFC-identical to
+    the catalogued masters 12/12** (the da-Capo accent is the masters'
+    own combining-mark form; the derived tree normalizes NFC and the
+    receipt compares NFC-equal), durations receipted (4:59 … 1:08).
+  - **Original vs modulated distinguishable**: distinct album identities
+    (the `[G27 overlay-mixed]` suffix), SAME track numbers/titles —
+    plus per-item provenance frames naming the exact payload+sidecar
+    (item IDs 13–24 over the pinned master item IDs 1–12).
+  - **Album artwork**: the item's `cover.jpg` (287,069 B,
+    sha256 f3934fbc5ce7d2a3…, fetched and pinned from
+    `OpenGoldbergVariations/cover.jpg`) is placed in both album
+    folders (`g27-library/{original,mixed}/cover.jpg`) and verified
+    unchanged. Limitation recorded: gate-library beets runs WITHOUT
+    fetchart/embedart, so artwork association is folder-level; the
+    production beets config policy belongs to gate G.
+  - **Importer edge receipted**: beets' import-pipeline duplicate check
+    breaks on an album title containing double quotes (`"Open"` — the
+    interpolated query shatters), so the mixed items were added through
+    beets' own `beets.library` API; one UTF-16 text-frame glitch was
+    found (mojibake'd `Aria da Capo`) and fixed by NFC-normalizing the
+    text into a latin-1-encodable frame (re-add receipts: item 24).
+    The final catalog is the verification target:
+    `beet ls 'album::overlay'` lists 12 items,
+    `beet ls -a` the two album identities.
+  - **Masters unchanged**: 12/12 FLAC sha256s byte-identical to the
+    gate-A fetch pins; cover.jpg unchanged; the G26 library DB
+    (`beets.blb 8bcb37df…`) still UNCHANGED after gate C.
