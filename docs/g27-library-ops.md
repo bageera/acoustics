@@ -234,3 +234,82 @@ derivatives → production-style Navidrome library → actual clients
   - **Masters unchanged**: 12/12 FLAC sha256s byte-identical to the
     gate-A fetch pins; cover.jpg unchanged; the G26 library DB
     (`beets.blb 8bcb37df…`) still UNCHANGED after gate C.
+- **Gates D1–D3 — PLAYBACK DERIVATIVES (FLAC), receipted 2026-12-12**
+  (batch driver: `g27d_build.py` receipt workspace; 24 FLACs in
+  `~/navidrome/g27-library/{plain,mixed}` + the pinned cover in both):
+  - 12 plain-FLAC (from the shipped truncate-PCM) **177,243,853 B**
+    and 12 mixed-FLAC (from the qualified mixes) **187,121,295 B** —
+    the mixed premium over plain is **+9,877,442 B (+5.6%)**, the real
+    cost-of-modulation at FLAC framing. Every encode: no resample, no
+    renormalize, no requant (the input was the already-quantized 16-bit
+    PCM; FLAC is lossless).
+  - **24/24 byte-EXACT**: decoding each derivative reproduces its WAV
+    reference PCM byte-for-byte (sample rate 96,000 / 16-bit / 2 ch
+    receipted via ffprobe; sample counts carried by the PCM lengths).
+    No clipping or amplitude changes are possible at byte-exactness —
+    the modulation-depth/carrier receipts of the qualified mixes carry
+    over BY identity (mixed WAV = D2-qualified reference, derivative
+    PCM == it).
+  - **Determinism**: the aria encode run twice produced byte-identical
+    output (the configuration permits it).
+  - **Metadata**: FLAC-native Vorbis comments carry TITLE/ARTIST/
+    ALBUM/ALBUMARTIST/TRACKNUMBER/DATE/ISRC + `G27PROVENANCE`
+    (payload sha256 + 60 B sidecar + source master sha) — read back
+    from the written files, 12/12 both trees; Unicode titles via NFC
+    ('è' precomposed; UTF-8-native in Vorbis, no ID3 survival assumed);
+    albums stay distinguishable by the `[G27 overlay-mixed]` suffix.
+    Tag cost vs the untagged baseline: **+4,444 B over 12 tracks.**
+- **Gate D4 — Navidrome end-to-end, receipted 2026-12-12** (fresh
+  container `navidrome-g27`, ND 0.65.0, library mounted READ-ONLY on
+  :4534, isolated from the G26 instance; admin = a unique random
+  0600-stored credential, never printed or committed):
+  - Scan: **24 tracks across 2 folders**; getAlbumList2 = **2 albums**
+    (masters-tagged plain + the `[G27 overlay-mixed]` identity),
+    12 tracks each, **positions 01/02/05/…/31 exact**, **12/12 titles
+    NFC-identical to the masters' authoritative metadata on BOTH
+    albums**, suffix receipted flac.
+  - Routes: **raw FLAC streams are byte-IDENTICAL to the library files**
+    (var-09 both trees: sha 0ee2b856… / 10558764 B; Content-Type
+    audio/flac) — byte-exact passthrough proves delivery; the Opus
+    transcoded route receipted (audio/ogg, opus codec, 48 kHz, 2ch);
+    **independently playable** on each album (distinct item ids).
+  - **Cover artwork presentation**: getCoverArt returns 287,069 B,
+    **byte-identical to the pinned hash-locked cover.jpg**
+    (sha f3934fbc…) — ND serves the folder art unmodified.
+  - **Modulation survives playback**: raw = byte identity (strongest
+    form); the Opus route sampled receipt = the qualified 5.859 Hz
+    envelope line on the decoded mixed var-09 measures **2,213× its
+    plain-route control** (Goertzel line over the squared signal,
+    identical-route alignment) — SURVIVES.
+  - **Credential finding (ND 0.65)**: Subsonic updateUser = HTTP 501;
+    native `PUT /api/user` = HTTP 400 even with ND's own object; ND
+    encrypts passwords at rest — a manually seeded bcrypt row makes
+    ND's decryptor PANIC ("decryption panicked"), so DB seeding is
+    impossible without ND's crypto key. Disposition: unique random
+    per-creation credential (0600, never committed); the
+    production-seeding path = a gate G item.
+  - **Masters unchanged**: 12/12 + g26 `beets.blb` sha-verified after D4.
+- **Gate D5 — STORAGE ACCOUNTING, receipted 2026-12-12** (retained
+  artifacts only; the WAV intermediates — ~1.6 GB of reference/receipt
+  trees — are temporary caches, NOT counted):
+  | Design | Bytes | MiB |
+  |---|---|---|
+  | 1. Masters alone | 581,015,123 | 554.1 |
+  | 2. Masters + ACOUSTICS archive + sidecars | 780,057,806 | 743.9 |
+  | 3. Masters + plain & mixed FLAC derivatives | 945,954,409 | 902.1 |
+  | 4. Masters + archive + both FLAC variants | 1,144,997,092 | 1,092.0 |
+  | 5. Cache-on-demand (design 2 == 5, no retained derivatives) | 780,057,806 | 743.9 |
+  - Derivative-generation cost receipts: ACOUSTICS encode 233–1,552 s/
+    track (one-time, per archive version); per-request regeneration =
+    decode+mix **0.6–5.7 s/track** + FLAC-encode **0.8–6.0 s/track**
+    (both measured batches) — matching the owner's design note:
+    encoding during a playback request is OFF the table; on-demand is
+    the fast decode/render path.
+  - Retaining the two FLAC variant trees costs **364,939,286 B** over
+    on-demand (design 5) — the honest cache-vs-retain row: keep both
+    variant folders (instant playback, ~348 MiB) or generate on demand
+    (~12 s/track) and free them.
+- **Gate D6 — CLOSURE: PASS** (with the recorded limitations). The
+  FLAC-wrapped derivative pipeline delivers compact, tagged, bit-exact
+  playback — masters and archive provenance preserved end to end; no
+  wire, grammar, or crate change (0.13.0 stands).
