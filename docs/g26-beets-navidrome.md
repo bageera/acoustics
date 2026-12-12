@@ -92,6 +92,34 @@ fetch) re-verifies rather than re-authors.
   payload). CHANGELOG [Unreleased] carries the CLI note; no crate
   version bump (library API unchanged — the reader/encoder were already
   in the published surface).
-- Next: row 2 (qualified 60 B sidecar bound to this payload → `aux
-  verify`, incl. wrong-payload rejection), then rows 3-5 (overlay mix
-  through Navidrome raw/opus/mp3 paths → the D/E demodulators).
+- **Row-2 receipts — ACAUX integrity (binding), shipped 2026-12-12**:
+  `g26::tests::g26_row2_acaux_binding` (corpus-gated, `--ignored`) re-authors
+  the QUALIFIED one-stream sidecar against the real library payload through
+  the in-crate API the golden-sidecar and G24 tests use, with the binding
+  derived from the PAYLOAD FILE bytes (what `aux verify` hashes), then
+  asserts the CLI's exact path (`aux::parse` + `verify_binding`): VERIFY
+  PASS 1,411,200 samples @ 44,100 Hz; the jazz_brass payload (3,622,515 B,
+  same grammar, same encoder) REJECTED with
+  "aux binding: mismatched primary payload"; container-level
+  `AuxSpec::parse(+expected binding)` passes only for the match. CLI
+  instrument receipts on the same bytes (testdata/g26/, gitignored
+  receipts workspace; fixtures = the hash-locked G24 corpus, sha-identical
+  to the library copies):
+  - `acoustics aux inspect library_piano.acaux`: ACAUX v1, 1 stream, 60 B;
+    stream 1: theta-AM gamma, carrier 40 Hz, phase 0 turns, amp 0.75,
+    routing 0x03; modulation 5.859 Hz, depth 0.500; start 0, duration 0.
+  - `acoustics aux verify library_piano.acoust library_piano.acaux` →
+    BINDING OK, exit 0.
+  - `acoustics aux verify library_jazz.acoust library_piano.acaux` →
+    error, exit 1.
+  - Cross-checks (two independent hash paths agreed): payload 1,102,429 B
+    (39.06% of the 2,822,400 B PCM — row-1-consistent), sha256
+    `937ec337f98a5783832400fe944b340f4119dc13db9ea316d3e252e0037cbf91`;
+    sidecar 60 B, sha256
+    `ad07716febf3eb02f471bce2788458d04e1c2d151bad3098dbf280e3b3773771`;
+    python `sha256(payload)[..8]` == sidecar bytes 6..14. No wire/grammar
+    change, no crate-version bump (test-only module; CHANGELOG untouched).
+- Next: rows 3-5 (row 3-4 instruments exist and are receipted per G24; the
+  overlay mix goes through Navidrome's raw/opus/mp3 streaming paths → the
+  G24-E/G24-D demodulators, with provenance recorded per the G24-E
+  receipt style).

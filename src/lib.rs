@@ -115,6 +115,11 @@ pub(crate) mod g23;
 #[cfg(test)]
 pub(crate) mod g24;
 
+/// G26 (Beets / ACOUSTICS / Navidrome interoperability, docs/g26-beets-navidrome.md)
+/// — receipt tests for the gate's instrument columns; no wire or grammar change.
+#[cfg(test)]
+pub(crate) mod g26;
+
 /// G21 research (joint minimum description length: the exhaustive
 /// geometry x predictor x backend reference enumeration and the
 /// model-ranking inversion measurement) — research-only, corpus-gated;
