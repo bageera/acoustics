@@ -148,6 +148,50 @@ fetch) re-verifies rather than re-authors.
   0.249 (Q16 16311), clamped 0 — the 0.75 FS descriptor is ADMITTED
   scaled, not refused. No wire or grammar change; published-
   registry carry-over is deferred to the next packaging decision.
+- **G26-3 — the frozen modulation reference, receipted 2026-12-12**
+  (`g26::tests::g26_row3_modulation_reference`, corpus-gated, + the
+  always-on `g26_demod_synthetic_am_lines`):
+  - Fresh release binary rebuilt before every CLI run (a stale
+    `target/release/acoustics` printed pre-fix numbers once and was caught;
+    `cargo test` does not relink the bin).
+  - Frozen bytes re-verified: payload `937ec337…7cbf91`, sidecar
+    `ad07716f…7737771`, fixture (beets library copy) `9661f81d…4095f15`.
+  - Reference artifacts (705,600 frames @ 44,100 Hz each, full-window
+    sha256): render `0938f458…4ebdd0`, mix `6390c74b…cbcb7`, plain decode
+    `9661f81d…4095f15` — BYTE-IDENTICAL to the source library WAV.
+  - Headroom policy: applied scale 0.249 (Q16 16311; Σ P_max 36,868,
+    primary peak 22,936), clamped **0** — the mixer ADMITS the 0.75 FS
+    descriptor scaled, it is not refused; the unscaled aux-only render's
+    45,219 clamps are the declared A×(1+d) overshoot the policy exists to
+    prevent.
+  - Demod (full-window lock-in on the crate's own 48-bit/Q14 oscillator;
+    40,000/34,141/45,859 mHz): rendered overlay carrier 24,342.0
+    (declared amplitude 24,576 within 1%), |S−| 5,950.3, |S+| 5,944.1,
+    depth (|S−|+|S+|)/|C| = **0.48864**, sideband phasors ±1.576 rad (the
+    exact quarter-turn AM convention); MIX carrier 6,138.4, |S−| 1,539.1,
+    |S+| 1,541.4 (music-inclusive depth 0.502); PLAIN baseline 17.7/1.4/3.4
+    — the piano's own 34–46 Hz lines are ~1,000× below the delivered
+    overlay lines.
+  - Negative controls: (a) the archival decode's lines (above); (b) a
+    model-0 render (same carrier, no modulation) whose sideband-bin leak
+    64.9/56.0 = **0.26% of the carrier** bound the spur floor.
+  - Mix identity, AT PHASOR LEVEL and bit-exact: phasor(mix) −
+    phasor(plain) == phasor(scaled overlay) exactly (lock-in linearity +
+    the N25 additivity asserted sample-wise); recorded ~1% superlinearity
+    of the scaled line vs scale·|C_render| (the amp-scaling floors in the
+    frozen eval).
+  - **Engine finding (recorded, NOT acted on)**: the frozen renderer's
+    `eval_q14` computes its interpolation fraction as exactly the integer
+    table index (`frac = ((phase & MASK)·N) >> 48 == idx`, since phase is
+    always 48-bit-masked), so the "linear interpolation" degenerates —
+    line 34 of `scripts/neuro/aux_reference.py` mirrors it exactly, which
+    is why the N24 parity gate is bit-exact. Every published receipt
+    (0.13.0 goldens, S1, G24, the measurements above) is consistent with
+    this form; the degeneracy leaves the ~1–2% spur floor the controls
+    measure. The intended correction (an actual 14-bit between-index
+    fraction) changes renderer BITS and therefore requires a new crate
+    version + release gate — proposed for a future version, outside the
+    G26 constraints (wire/grammar/published-0.13.0 unchanged).
 - Next: rows 3-5 (row 3-4 instruments exist and are receipted per G24; the
   overlay mix goes through Navidrome's raw/opus/mp3 streaming paths → the
   G24-E/G24-D demodulators, with provenance recorded per the G24-E

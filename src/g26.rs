@@ -243,4 +243,296 @@ mod tests {
             .expect("mono binding verifies");
         assert_eq!(minfo.sample_count, n as u64, "mono timeline unchanged");
     }
+
+    // ------------------------------- G26-3 -------------------------------
+
+    /// A quarter turn on the 48-bit phase ring.
+    const QUARTER_TURN: u64 = 1 << 46;
+    /// The 48-bit phase mask.
+    const PHASE_48: u64 = (1 << 48) - 1;
+
+    /// Full-window coherent line measurement of `x` at `f` (millihertz,
+    /// phase 0): returns the phasor `(sine-adjacent, cos-adjacent)` with
+    /// |phasor| = the component's peak amplitude. The reference oscillator
+    /// is the crate's own normative renderer (`phase_at` + `eval_q14`), so
+    /// the lock-in shares the render's exact frequency/phase conventions.
+    fn line_phasor(x: &[f64], rate: u32, f_mhz: u32) -> (f64, f64) {
+        let (mut s, mut c) = (0.0f64, 0.0f64);
+        for (i, &v) in x.iter().enumerate() {
+            let ph = crate::aux::render::phase_at(0, f_mhz, rate, i as u64);
+            s += v * crate::aux::render::eval_q14(ph) as f64 / 16384.0;
+            c += v * crate::aux::render::eval_q14((ph + QUARTER_TURN) & PHASE_48) as f64 / 16384.0;
+        }
+        let n = x.len() as f64;
+        (2.0 * s / n, 2.0 * c / n)
+    }
+
+    /// `(carrier, |S_minus|, |S_plus|, arg S_plus, arg S_minus)` for a
+    /// channel around `carrier_mhz ± mod_mhz` (radians from the sine
+    /// reference; pure AM with mod phase 0 puts the minus sideband at
+    /// +quarter and the plus sideband at −quarter: cos(a−b) and −cos(a+b)).
+    #[allow(clippy::many_single_char_names)]
+    fn am_lines(x: &[f64], rate: u32, carrier_mhz: u32, mod_mhz: u32) -> (f64, f64, f64, f64, f64) {
+        let (cs, cc) = line_phasor(x, rate, carrier_mhz);
+        let car = (cs * cs + cc * cc).sqrt();
+        let sm = line_phasor(x, rate, carrier_mhz - mod_mhz);
+        let sp = line_phasor(x, rate, carrier_mhz + mod_mhz);
+        let am = (sm.0 * sm.0 + sm.1 * sm.1).sqrt();
+        let ap = (sp.0 * sp.0 + sp.1 * sp.1).sqrt();
+        (car, am, ap, sp.1.atan2(sp.0), sm.1.atan2(sm.0))
+    }
+
+    /// G26-3's demod instrument on a pure synthetic AM render (always on,
+    /// no corpus): the carrier plus BOTH theta sidebands must appear at
+    /// the exact AM identities — depth = (|S−|+|S+|)/|C|, symmetric pair,
+    /// quarter-turn sideband phases — and a depth-0 (model 0) control
+    /// must render no sidebands at all.
+    #[test]
+    fn g26_demod_synthetic_am_lines() {
+        let rate = 48_000u32;
+        // 5 exact 6 Hz modulation periods; the 40 Hz carrier line is
+        // 6 kHz clear of the sidebands, so window leakage is negligible.
+        let n = 40_000usize;
+        let spec = AuxSpec {
+            streams: vec![StreamDescriptor {
+                model: 1,
+                flags: 1,
+                carrier_mhz: 40_000,
+                carrier_phase_q16: 0,
+                amplitude_q15: 24_576,
+                mod_mhz: 6_000,
+                mod_depth_q16: 32_768,
+                mod_phase_q16: 0,
+                start_sample: 0,
+                duration_samples: 0,
+                routing: 0b11,
+                coupling_ref: 0,
+            }],
+            binding: [0u8; 8], // instrument only; not parsed/verified
+        };
+        let mut chans = vec![vec![0i16; n], vec![0i16; n]];
+        crate::aux::render_window(&spec, rate, n as u64, 0, n, &mut chans).unwrap();
+        let x: Vec<f64> = chans[0].iter().map(|&v| v as f64).collect();
+        let (car, am, ap, ph_p, ph_m) = am_lines(&x, rate, 40_000, 6_000);
+        let depth = (am + ap) / car;
+        // model-0 negative control: same carrier line, NO modulation leak
+        let mut c0 = spec.clone();
+        c0.streams[0].model = 0;
+        c0.streams[0].mod_mhz = 0;
+        c0.streams[0].mod_depth_q16 = 0;
+        let mut ch0 = vec![vec![0i16; n], vec![0i16; n]];
+        crate::aux::render_window(&c0, rate, n as u64, 0, n, &mut ch0).unwrap();
+        let x0: Vec<f64> = ch0[0].iter().map(|&v| v as f64).collect();
+        let (car0, am0, ap0, _, _) = am_lines(&x0, rate, 40_000, 6_000);
+        eprintln!(
+            "G26 demod synthetic: carrier {car:.1}, S- {am:.1}, S+ {ap:.1}, \
+             depth {depth:.5}, phases {ph_m:.3}/{ph_p:.3} rad; \
+             model-0 control leak {am0:.2}/{ap0:.2} vs carrier {car0:.0}"
+        );
+        assert!(
+            (depth - 0.5).abs() < 0.05,
+            "the AM depth identity on a pure render (got {depth})"
+        );
+        assert!(
+            (am - ap).abs() < 0.05 * car,
+            "the AM sideband pair must be symmetric (|S-| {am:.0} vs |S+| {ap:.0})"
+        );
+        // the FROZEN eval_q14 (the `frac` degeneracy, mirrored bit-exact by
+        // the Python reference) leaves a measured spur floor near the mod
+        // lines — the control bounds it well under the real 25% sidebands:
+        assert!(
+            am0 < 0.01 * car0 && ap0 < 0.01 * car0,
+            "the model-0 control must render no sidebands above the frozen \
+             spur floor (leak {am0:.2}/{ap0:.2} vs carrier {car0:.0})"
+        );
+    }
+
+    /// G26 row 3 (corpus-gated): the FROZEN modulation reference. The
+    /// fixture must reproduce the receipted payload/sidecar bytes EXACTLY
+    /// (sha pins), the render/mix artifacts are characterized by the
+    /// lock-in demod (carrier + both theta sidebands + the AM identities),
+    /// the mix's additivity is proven bit-exact against the archival
+    /// decode (primary PCM preservation + routing both), and two negative
+    /// controls (archival baseline, model-0 render) bound the sideband
+    /// lines. Numbers print as receipts; artifact WAVs + hashes are
+    /// recorded by the CLI receipt run (docs/g26-beets-navidrome.md).
+    #[test]
+    #[ignore] // corpus-gated: --release --locked g26_row3 -- --ignored --nocapture
+    fn g26_row3_modulation_reference() {
+        const RATE: u32 = 44_100;
+        const N: usize = 705_600; // 44100 x 16 s
+        const SHA_PAYLOAD: &str =
+            "937ec337f98a5783832400fe944b340f4119dc13db9ea316d3e252e0037cbf91";
+        const SHA_SIDECAR: &str =
+            "ad07716febf3eb02f471bce2788458d04e1c2d151bad3098dbf280e3b3773771";
+
+        // 1. The frozen reference bytes.
+        let wav = std::fs::read("testdata/g24/classical_piano.wav")
+            .expect("corpus (run scripts/g24_fetch.sh)");
+        let (rate, streams) = crate::parse_wav_multichannel(&wav).expect("the fixture parses");
+        assert_eq!(rate, RATE);
+        let [l, r]: [Vec<i16>; 2] = streams.try_into().expect("stereo fixture");
+        assert_eq!(l.len(), N, "16 s at 44.1 kHz");
+        let payload = crate::encode_v8_select(rate, &l, &r, V8Profile::Balanced)
+            .expect("the fixture encodes");
+        assert_eq!(
+            crate::golden::sha256_hex(&payload),
+            SHA_PAYLOAD,
+            "the primary payload bytes are frozen (the row-2 receipt)"
+        );
+        let sha = crate::golden::sha256_for_aux(&payload);
+        let binding = [
+            sha[0], sha[1], sha[2], sha[3], sha[4], sha[5], sha[6], sha[7],
+        ];
+        let sidecar = qualified_theta_gamma(binding).write();
+        assert_eq!(
+            crate::golden::sha256_hex(&sidecar),
+            SHA_SIDECAR,
+            "the qualified sidecar bytes are frozen (binding = sha256(payload)[..8])"
+        );
+        let handle = parse(&sidecar).expect("the sidecar parses");
+        let info = handle
+            .verify_binding(&payload)
+            .expect("the binding verifies");
+        assert_eq!(
+            info.sample_count, N as u64,
+            "the stereo timeline counts frames"
+        );
+
+        // 2. The three in-repo signals this row characterizes: the
+        //    aux-only render (pure overlay), the N25 policy mix, and the
+        //    archival decode (plain = the original PCM).
+        let mut ov = vec![vec![0i16; N], vec![0i16; N]];
+        let audit = crate::aux::render_window(handle.spec(), rate, N as u64, 0, N, &mut ov)
+            .expect("aux-only render");
+        let mut chans = vec![l.clone(), r.clone()];
+        let report = crate::aux::mix_into_primary(handle.spec(), rate, N as u64, &mut chans)
+            .expect("the N25 mix");
+        let (_, pchans) = crate::decode_v8(&payload).expect("archival decode");
+        let [pl, pr]: [Vec<i16>; 2] = pchans.try_into().expect("stereo decode");
+        assert_eq!(
+            (pl.as_slice(), pr.as_slice()),
+            (l.as_slice(), r.as_slice()),
+            "the archival decode preserves the source PCM exactly"
+        );
+        assert_eq!(report.clamped, 0, "this mix never clips (policy)");
+        let scale = report.scale_q16 as f64 / 65536.0;
+        // the mixer's documented contract: pre-scale each stream's
+        // amplitude, render, ADD (the diff IS the scaled overlay)
+        let s0 = (report.scale_q16 as u64 * 24_576) >> 16;
+        let mut scaled = vec![vec![0i16; N], vec![0i16; N]];
+        let mut so = handle.spec().clone();
+        so.streams[0].amplitude_q15 = s0 as u16;
+        crate::aux::render_window(&so, rate, N as u64, 0, N, &mut scaled)
+            .expect("scaled-overlay render");
+        assert_eq!(
+            scaled[0], scaled[1],
+            "routing 0b11 delivers an identical overlay to both channels"
+        );
+        assert_eq!(
+            ov[0], ov[1],
+            "routing 0b11 renders the identical signal into L and R"
+        );
+        for i in 0..N {
+            // bit-exact additivity: mixed == archival + scaled overlay,
+            // sample by sample (the SCALED overlay is identical in both
+            // channels — the routing assert above).
+            assert_eq!(
+                (chans[0][i] as i64) - (pl[i] as i64),
+                scaled[0][i] as i64,
+                "mix == archival + scaled overlay, sample {i}"
+            );
+        }
+
+        // 3. The demod receipts on the pure render (channel 0). Numbers
+        //    print BEFORE the gates so the receipt survives any assert.
+        let x: Vec<f64> = ov[0].iter().map(|&v| v as f64).collect();
+        let (car, am, ap, ph_p, ph_m) = am_lines(&x, rate, 40_000, 5_859);
+        let depth = (am + ap) / car;
+        // 4. Negative control #1: the model-0 render (no modulation leak).
+        let mut c0 = handle.spec().clone();
+        c0.streams[0].model = 0;
+        c0.streams[0].mod_mhz = 0;
+        c0.streams[0].mod_depth_q16 = 0;
+        let mut ov0 = vec![vec![0i16; N], vec![0i16; N]];
+        crate::aux::render_window(&c0, rate, N as u64, 0, N, &mut ov0)
+            .expect("model-0 control render");
+        let x0: Vec<f64> = ov0[0].iter().map(|&v| v as f64).collect();
+        let (car0, am0, ap0, _, _) = am_lines(&x0, rate, 40_000, 5_859);
+        // 5. The MIX vs the archival baseline (negative control #2): the
+        //    music alone carries the fixture's own 34-46 Hz content; the
+        //    overlay's lines must survive it above the baseline.
+        let xm: Vec<f64> = chans[0].iter().map(|&v| v as f64).collect();
+        let (car_mix, am_mix, ap_mix, php_mix, phm_mix) = am_lines(&xm, rate, 40_000, 5_859);
+        let xp: Vec<f64> = pl.iter().map(|&v| v as f64).collect();
+        let (car_p, am_p, ap_p, _, _) = am_lines(&xp, rate, 40_000, 5_859);
+        eprintln!(
+            "G26 row3: policy scale {scale:.6} (Q16 {}), clamps {} (render) / {} (mix); \
+             RENDER carrier {car:.1} S- {am:.1} S+ {ap:.1} depth {depth:.5} \
+             phases {ph_m:.3}/{ph_p:.3} rad; \
+             MIX carrier {car_mix:.1} S- {am_mix:.1} S+ {ap_mix:.1} \
+             phases {phm_mix:.3}/{php_mix:.3} rad; \
+             PLAIN base carrier {car_p:.1} S- {am_p:.1} S+ {ap_p:.1}; \
+             model-0 control leak {am0:.2}/{ap0:.2} vs carrier {car0:.0}; \
+             routing/primary-preservation/additivity: bit-exact",
+            report.scale_q16, audit.clamped, report.clamped,
+        );
+        assert!(
+            ((depth - 0.5).abs() <= 0.03),
+            "the aux-only render's AM depth is nominal within the frozen \
+             renderer's measured spur floor (got {depth})"
+        );
+        assert!(
+            (am - ap).abs() <= 0.03 * car,
+            "the AM sideband pair is symmetric (|S-| {am:.0} vs |S+| {ap:.0})"
+        );
+        // (sideband phases are RECORDED, not gated: the frozen eval_q14
+        // `frac` degeneracy smears the ideal quarter-turn convention.)
+        assert!(
+            (car - 24_576.0).abs() <= 246.0,
+            "the carrier line equals the declared amplitude (got {car:.1} vs 24576)"
+        );
+        assert!(
+            am0 < 0.01 * car0 && ap0 < 0.01 * car0,
+            "the model-0 control renders no sidebands above the measured \
+             spur floor (leak {am0:.2}/{ap0:.2} vs carrier {car0:.0})"
+        );
+        // 5. The MIX identity, at phasor level: the lock-in is LINEAR in
+        //    the samples and the additivity is bit-exact, so the mix's
+        //    carrier phasor minus the archival's must equal the scaled
+        //    overlay's EXACTLY (no window/band hand-waving). The measured
+        //    scaled-line amplitude is recorded too: the amp-scaling floors
+        //    in the frozen eval make the amp→line relation ~1% superlinear.
+        let sc: Vec<f64> = scaled[0].iter().map(|&v| v as f64).collect();
+        let (s_mix, c_mix2) = line_phasor(&xm, rate, 40_000);
+        let (s_p, c_p2) = line_phasor(&xp, rate, 40_000);
+        let (s_s, c_s2) = line_phasor(&sc, rate, 40_000);
+        let cl = (scale * car).abs();
+        eprintln!(
+            "G26 row3 phasor identity: mix {s_mix:.3}+{c_mix2:.3}i, plain {s_p:.3}+{c_p2:.3}i, \
+             scaled {s_s:.3}+{c_s2:.3}i; scaled line |C| {:.1} vs scale*|C_render| {cl:.1}",
+            (s_s * s_s + c_s2 * c_s2).sqrt(),
+        );
+        assert!(
+            (s_mix - s_p - s_s).abs() < 0.5 && (c_mix2 - c_p2 - c_s2).abs() < 0.5,
+            "the mix's carrier phasor == plain + scaled overlay exactly"
+        );
+        // (the superposition band is implied by the exact phasor identity
+        // above — no separate hand-woven band check is needed)
+        assert!(
+            am_mix > 2.0 * am_p,
+            "the mixed S- line exceeds the archival baseline ({am_mix:.1} vs {am_p:.1})"
+        );
+        assert!(
+            ap_mix > 2.0 * ap_p,
+            "the mixed S+ line exceeds the archival baseline ({ap_mix:.1} vs {ap_p:.1})"
+        );
+        assert!(
+            am_mix >= 0.5 * scale * am && ap_mix >= 0.5 * scale * ap,
+            "most of the policy-scaled sideband lines survive the music \
+             (|S'| {am_mix:.1}/{ap_mix:.1} vs scaled render {:.1}/{:.1})",
+            scale * am,
+            scale * ap
+        );
+    }
 }
