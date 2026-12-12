@@ -128,3 +128,63 @@ derivatives → production-style Navidrome library → actual clients
     deferred to gate B's measured encode economics by the charter; both
     trees stand receipted (`~/navidrome/g27-derivatives/wav16-trunc/`,
     `wav16-dither/`).
+- **Gate B — STORAGE ECONOMICS, receipted 2026-12-12** (batch driver:
+  resumable, 4-way parallel, `gateb_receipts.jsonl` + `gateb_mix_receipts.jsonl`
+  as the receipt workspace; every row carries sizes, an EXACT
+  reversibility flag and the wall-clock; the gated sidecar-authoring test
+  is `g27::tests::g27_batch_sidecars`):
+  - 24 payloads (12 tracks × both decode variants), encoded
+    Balanced@96 kHz through the shipped 0.13.0 CLI, **24/24 decode
+    byte-EXACT against the source 16-bit WAV**.
+  - Album totals (12 tracks, 6,448,321 frames total): FLAC 24/96
+    originals **581,015,123 B**; 16/96 WAV derivatives **801,208,844 B**
+    (per variant); truncated-encode payloads **199,041,963 B** =
+    **24.84% of the WAV** and **34.3% of the 24-bit FLAC master**;
+    dither-encode payloads 204,632,023 B (25.54% of WAV) — the dither
+    premium is **+5,590,060 B (+2.8%)**: triangular dither noise is
+    real entropy the codec must carry.
+  - **The archive variant is decided by measurement: truncate**
+    (the exact `s24>>8` rule of gate A; strictly smaller payloads; the
+    dither tree stays receipted for comparison). Mixed-derivative sizes
+    are WAV-framed either way (801,208,844 B = the WAV size; the
+    overlay does not change the frame count — a FLAC-wrapped
+    mixed-derivative library would be ~35% of that, the derivative
+    format question belongs to gate D receipts).
+  - Batch wall-clock honesty: 96 kHz Balanced encodes ran 232.9–1,552.3 s
+    per track (4-way parallel ≈ 47 min album wall) — the operational
+    cost row for gate G.
+  - Per-track headroom policy receipts on the mixed derivatives: the
+    qualified 0.75-FS overlay is ADMITTED on **12/12 tracks, both
+    variants — 0 refusals, 0 clamped samples**, applied scales 0.025
+    (Variatio 1, peaks 31,182 — the near-omission edge) … 0.673
+    (Aria da Capo). Album scale therefore exercises the policy's
+    scale-down branch everywhere and the omit branch nowhere.
+  - Gate B conclusion (the owner's economics question): the ACOUSTICS
+    payload (199 MB) is ~34% of the 24-bit FLAC originals, but the
+    **derivative trees are the dominant consumers**: an album costs
+    originals + payload + sidecars (≈ 690 MB, 24 × 60 B) + mixed
+    derivatives (801 MB as WAV) — the storage win only materializes if
+    mixed derivatives ship in a compressed container (gate D) or the
+    archive serves in place of duplicated originals (the pipeline's
+    premise: NAS-protected originals are NOT duplicated; they are the
+    one source of truth), which the economics row now carries as
+    measured numbers instead of promises.
+  - **The conventional-lossless baseline (the owner's qualification,
+    measured): an equivalent 16-bit FLAC of the SAME decoded PCM —
+    177,239,409 B = 22.12% of the WAV — BEATS the ACOUSTICS payload
+    (112.3% of the baseline; per-track 21.08–24.72% vs 22.94–27.91%).**
+    The closure therefore states exactly this: ACOUSTICS is a compact,
+    self-verifiable representation OF the derived 16-bit PCM, but on
+    this piano album it is NOT more economical than conventional
+    lossless compression. Its gate-B justification is the binding +
+    modulation grammar + byte-exact self-verification, not bytes.
+  - Qualification (1): the shipped variant is the plain low-8-bit-drop
+    decode — an exact `s24>>8` rewrite of the 24-bit value, but NOT a
+    lossless substitute for the original 24-bit masters: the dropped
+    bits are real signal on some tracks (Variatio 4 receipted) and the
+    rule's floor shift can add signal-dependent quantization error;
+    dither would trade that bias for +2.8% payload entropy.
+  - Qualification (2): net storage savings depend on derivative
+    retention policy — 801 MB of WAV derivatives vs on-demand
+    regeneration from the archive (≈1 s/track measured above) and vs
+    FLAC-wrapped derivatives (gate D) are the open rows.

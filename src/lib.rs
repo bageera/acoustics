@@ -120,6 +120,11 @@ pub(crate) mod g24;
 #[cfg(test)]
 pub(crate) mod g26;
 
+/// G27 (operational music-library qualification, docs/g27-library-ops.md)
+/// — receipt tests for the album-scale gate; no wire or grammar change.
+#[cfg(test)]
+pub(crate) mod g27;
+
 /// G21 research (joint minimum description length: the exhaustive
 /// geometry x predictor x backend reference enumeration and the
 /// model-ranking inversion measurement) — research-only, corpus-gated;
