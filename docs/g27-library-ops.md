@@ -309,7 +309,128 @@ derivatives → production-style Navidrome library → actual clients
     on-demand (design 5) — the honest cache-vs-retain row: keep both
     variant folders (instant playback, ~348 MiB) or generate on demand
     (~12 s/track) and free them.
-- **Gate D6 — CLOSURE: PASS** (with the recorded limitations). The
-  FLAC-wrapped derivative pipeline delivers compact, tagged, bit-exact
-  playback — masters and archive provenance preserved end to end; no
-  wire, grammar, or crate change (0.13.0 stands).
+- **Gate E — CLIENT EXPERIENCE, receipted 2026-12-12** (the Navidrome web
+  player in a real browser session against the isolated :4534 instance;
+  receipts read from the player's own media element / queue / document
+  title, never from HTTP alone; audio muted during automated receipts):
+  - Full-album playback: the trusted Play action loads the 12-track
+    queue (badge 12) and plays; the media element advances in real
+    time (5.883 → 7.599 over a 4 s wall window, `paused=false`),
+    readyState 4. The player's default `getTranscodeStream` route
+    served the **byte-exact mixed-aria FLAC (26,203,640 B — identical
+    to the D2-qualified derivative**, ffprobe: flac/96000/2ch) — the
+    "transcode" endpoint smart-serves the raw file here.
+  - Seeking: `currentTime=120` honored (120.85 s, still playing); a
+    second seek to 297.0 s executed.
+  - **Track boundaries: at 297 s of the 299.5 s Aria the player
+    auto-advanced to track 2** (document title became "Variatio 1 a 1
+    Clav. …", element restarted at 0.8→2.38 s, still playing).
+  - **Original/mixed selection with independence**: playing the plain
+    album served the **plain-aria FLAC (24,546,401 B — the plain
+    tree's byte-exact file**, document title "Aria …"); both trees
+    are independently selectable, and the served-file fingerprints
+    (24.55 vs 26.20 MB) prove the player consumed the distinct
+    derivatives, not a substitution. The album pages themselves show
+    the sizes (178.45 vs 169.03 MB) and the cover art rendered
+    (screenshot receipted).
+  - Track ordering receipted in the client (table order
+    01/02/05/07/10/11/17/19/21/26/30/31 + the è title in the queue).
+  - Limitation: the web player exposes NO client-side transcription
+    setting in-app; the Opus/transcode routes remain API-level
+    receipts (D4). Autoplay receipts required trusted (CDP) input
+    events — synthetic JS clicks are NotAllowedError'd by Chromium.
+- **Gate F — DERIVATIVE CACHE PROTOTYPE, receipted 2026-12-12**
+  (`scripts/g27_cache.sh` = the whole tool; ONLY existing ACOUSTICS
+  commands; key = sha256(payload)⊕sha256(sidecar)⊕renderer-0.13.0⊕
+  outputcfg; atomic publish via `mv`; `ponytail:` prototype outputs
+  are untagged — production wraps D1's tag pass unchanged):
+  - Cold generation vs warm hit: var-01 **3.1 s → 0.07 s**; the key
+    binds payload+sidecar+renderer+config, so a warm hit can only be
+    the requested (payload, modulation, toolchain, format) tuple.
+  - Duplicate concurrent requests of one key: both return, **one
+    published copy** (atomic mv makes writers idempotent; no locks).
+  - Incorrect binding (var-01 payload + var-04 sidecar): **REFUSED,
+    rc 3** — the CLI's own `aux verify` is the guard; zero artifacts
+    published. Cross-substitution verify of a published wrong file:
+    REFUSED rc 6.
+  - Interrupted write (SIGKILL mid-generate): **no published partial**
+    (0 files), tmp sweep cleans leftovers; the re-run regenerates
+    (restart recovery).
+  - Insufficient storage (32 MB volume vs a 32.5 MB requirement):
+    **REFUSED rc 4 BEFORE any write**, no derivative artifacts.
+  - Never-substitutes: the published name starts WITH the cache key;
+    `verify` re-checks the payload/sidecar binding.
+  - Bounded concurrency: the full 12-track sweep at `xargs -P 4`
+    publishes 12/12 keys; warm re-run of the whole album 0 s wall
+    (all hits).
+- **Gate F — THREE DEPLOYMENT MODELS (measured)** (retained bytes):
+  | Model | Bytes | MiB |
+  |---|---|---|
+  | A: masters + pre-rendered mixed FLAC (always both trees) | 768,423,487 | 732.9 |
+  | A′: masters + plain+mixed (D5 row 3) | 945,954,409 | 902.1 |
+  | B: masters + archive + populated cache (12 untagged mixed) | 973,298,894 | 928.1 |
+  | C: masters + archive, cache-on-demand (cache emptied) | 780,057,806 | 743.9 |
+  - Regeneration receipts: every cache-miss = decode+mix 0.6–5.7 s +
+    flac 0.8–6.0 s (measured batches) — seconds-scale per request;
+    the 233–1,552 s ACOUSTICS encoding is never on the request path
+    (it is paid once per archive version).
+  - On-demand Navidrome integration stays UNQUALIFIED until a live
+    loop demonstrates discovery+playback through a cache server
+    (gate F limitation; the shipped model A/B instances here have the
+    derivatives pre-rendered and statically mounted).
+- **Gate G — HOMELAB DEPLOYMENT, receipted 2026-12-12** (after E/F
+  acceptance; deployed on Gamma 192.168.15.230, the homelab's Docker
+  Compose host — NOT the K3s cluster, matching the existing
+  compose-service pattern; wire v8 / grammar / 0.13.0 untouched):
+  - Artifacts: `/home/bageera/navidrome-g27/docker-compose.yml` (ND
+    0.65.0, `4534:4533`, restart: unless-stopped) with
+    `/music:ro` — **source and derived libraries isolated and
+    read-only** (library `a-w` + `:ro` mount; writability test on every
+    library file FAILS as intended). Transferred 563,981,969 B in
+    5.06 s @ 111 MB/s: library **364,939,286 B** (24 tagged FLACs +
+    2 covers), archive **199,042,683 B** (12 payloads + 12 sidecars).
+    The NAS originals never enter the deployment.
+  - **Admin provisioning via ND's own first-run signup UI** (supported
+    op): CREATE ADMIN form → admin created, logged in, library served;
+    no dev-autocreate env, no DB seeding (the 0.65 encrypted-at-rest
+    finding makes DB seeding impossible — operator limitation).
+    Per-deployment random secret, `0600` on the server, never printed
+    or committed.
+  - Operational: boot scan imported **24 tracks, 2 folders** in
+    ~1.9 s; server-ready **3.23 s cold / 57.2 ms warm-restart**;
+    post-restart ping HTTP 200. Idle **0.17% CPU / 49.8 MiB**
+    (before admin) → **0.02% / 15.8 MiB** (after restart). Under a
+    raw-FLAC serve (var-01, plain tree): **1.85% CPU / 16.18 MiB**
+    mid-serve, 0.12% at the tail — memory flat across idle/serve;
+    `docker stats` sampled mid-transfer (the overlap was verified by
+    the in-flight size; passthrough is fast, so the honest reading is
+    a sub-2% burst).
+  - **End-to-end fingerprint**: the deployed instance served
+    `Variatio 1 a 1 Clav.` (plain tree, id `4w1KMGwj6iGkcgrUax29f8`)
+    — **10,961,869 B, sha256 `9ef3a40f6aad6aad…` = BYTE-IDENTICAL to
+    the D2-qualified local derivative** — the deployment serves the
+    exact qualified files, not regenerations.
+  - Backups: the library and archive are read-only from the container
+    and re-derivable from the gate originals + ACOUSTICS receipts (the
+    deployment's own mutable state = 868,696 B of ND config DB);
+    rollback = stop + compose revert; credentials = per-deployment
+    random secrets, 0600, never in the repo.
+- **G27 CLOSURE (E/F/G) — 2026-12-12: E PASS, F PASS, G PASS**, with
+  four retained limitations, none touching the codec:
+  1. The ND web player exposes no client-side transcode-format setting
+     in-app — the web client smart-serves raw FLAC (the Opus/mp3 routes
+     remain D4's API-level receipts).
+  2. On-demand Navidrome integration (live cache-serve through ND) is
+     UNQUALIFIED until a live loop demonstrates discovery + playback
+     through a regeneration server; both shipped instances mount
+     pre-rendered derivatives.
+  3. ND 0.65 credentials: API rotation unavailable (501/400) and DB
+     seeding impossible (encrypted at rest) — per-instance random
+     secrets are the operational answer; the production provisioning
+     path remains a gate G+ item (now partially closed by the
+     first-run signup receipt above).
+  4. F's prototype outputs are untagged (production wraps D1's
+     tag-transfer pass unchanged — the `ponytail:` note in the script).
+  The codec is untouched end to end: wire v8, ACAUX grammar, crate
+  0.13.0, masters, and the G26/G27 catalogs all sha-verified unchanged
+  through gates A–G.
