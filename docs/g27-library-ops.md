@@ -363,6 +363,21 @@ derivatives → production-style Navidrome library → actual clients
   - Bounded concurrency: the full 12-track sweep at `xargs -P 4`
     publishes 12/12 keys; warm re-run of the whole album 0 s wall
     (all hits).
+  - **Production-hardening follow-up (post-52a89d3 review): the two
+    cautions were receipted and closed in the same prototype** —
+    per-job pid-unique staging directories now live INSIDE the cache
+    filesystem (the final `mv` is always same-fs, so publish-atomicity
+    holds; no `/tmp` exposure); every publish writes a `.sha256`
+    sidecar and **warm hits re-verify it** (tampered artifact → purge +
+    regenerate: COLD receipt, 0.125 s verified-warm vs 3.07 s cold;
+    missing sidecar → regenerate too). Concurrency receipt under the
+    new staging: 8 simultaneous writers (6× one key + 2 others) →
+    exactly one published copy each, staging swept clean, checksums
+    roundtrip. Insufficient-storage receipts on a 32 MB volume: var-04
+    and var-25 both REFUSED rc 4 with zero artifacts. Verdict stands:
+    the prototype is measured as a PROTOTYPE; a general production
+    service still needs the operational wrap (daemon, retention policy,
+    monitoring), not this script's contract.
 - **Gate F — THREE DEPLOYMENT MODELS (measured)** (retained bytes):
   | Model | Bytes | MiB |
   |---|---|---|
